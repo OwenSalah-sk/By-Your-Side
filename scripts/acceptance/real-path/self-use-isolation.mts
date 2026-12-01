@@ -43,7 +43,7 @@ try {
   const tasks = async () => String(await rp.evaluate(panel, readKv("tasks")) ?? "");
 
   const say = async (text: string) => {
-    await rp.click(panel, "#input");
+    await rp.focusForTyping(panel, "#input");
     await rp.typeText(panel, text);
     await rp.pressEnter(panel);
     await until(async () => await rp.evaluate(panel, `[...document.querySelectorAll(".msg.assistant")].some(m => m.textContent.includes("以后讲解时我会用卡片"))`) || undefined, 60_000, "收到回答");
