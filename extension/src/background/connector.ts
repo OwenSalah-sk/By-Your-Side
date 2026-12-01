@@ -1,15 +1,18 @@
 import type { ClientMessage, ServerMessage } from "../../../shared/protocol.js";
-import { advanceRun, CONNECTOR_ENABLED_KEY, CONNECTOR_HOST_NAME, initialRunState, parseConnectorInbound, type ConnectorOutbound, type ConnectorRunState } from "../../../shared/connector.js";
+import { advanceRun, CONNECTOR_ENABLE_MESSAGE, CONNECTOR_ENABLED_KEY, CONNECTOR_HOST_NAME, CONNECTOR_REOPEN_KEY, type ConnectorEnableReply, initialRunState, parseConnectorInbound, type ConnectorOutbound, type ConnectorRunState } from "../../../shared/connector.js";
 
 const RETRY_ALARM = "connector-retry";
 
 const TITLE_MAX = 40;
+
+const RELOAD_DELAY_MS = 300;
 
 interface ConnectorDeps {
   send: (message: ClientMessage) => boolean;
   show: (conversationId: string) => void;
   run: (conversationId: string, text: string) => Promise<boolean>;
   stop: (conversationId: string) => void;
+  busy: () => boolean;
 }
 
 interface TaskRecord { taskId: string; conversationId: string; state: ConnectorRunState; signature: string }
@@ -103,6 +106,30 @@ export function installConnector(deps: ConnectorDeps): { receive: (msg: ServerMe
     port = null;
     current.disconnect();
   };
+
+  const enable = async (): Promise<ConnectorEnableReply> => {
+    if (typeof chrome.runtime.connectNative === "function") { await sync();
+
+ return { state: "connected" }; }
+
+    if (deps.busy()) return { state: "busy" };
+    await chrome.storage.local.set({ [CONNECTOR_REOPEN_KEY]: true });
+    setTimeout(() => chrome.runtime.reload(), RELOAD_DELAY_MS);
+
+    return { state: "restarting" };
+  };
+
+  chrome.runtime.onMessage.addListener((raw: { type?: unknown } | undefined, sender, respond) => {
+    if (raw?.type !== CONNECTOR_ENABLE_MESSAGE || sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(""))) return false;
+    void enable().then(respond, () => respond({ state: "busy" }));
+
+    return true;
+  });
+  void chrome.storage.local.get(CONNECTOR_REOPEN_KEY).then(async stored => {
+    if (stored[CONNECTOR_REOPEN_KEY] !== true) return;
+    await chrome.storage.local.remove(CONNECTOR_REOPEN_KEY);
+    await chrome.tabs.create({ url: chrome.runtime.getURL("settings.html#labs") });
+  }).catch(() => {});
 
   chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && CONNECTOR_ENABLED_KEY in changes) void sync(); });
   chrome.permissions.onAdded.addListener(() => void sync());

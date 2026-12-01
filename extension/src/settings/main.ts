@@ -16,7 +16,7 @@ import { SELECTION_BAR_KEY, READING_ALOUD_KEY, isSelectionBarOff, isReadingAloud
 import { NUDGE_KEY, isNudgeOn } from "../shared/nudge.js";
 import { BROWSE_ON_KEY, isBrowseOn } from "../shared/browse-habits.js";
 import { isMiniAppsOn, MINI_APPS_KEY } from "../shared/mini-apps.js";
-import { CONNECTOR_ENABLED_KEY } from "../../../shared/connector.js";
+import { CONNECTOR_ENABLE_MESSAGE, CONNECTOR_ENABLED_KEY, type ConnectorEnableReply } from "../../../shared/connector.js";
 import { isVoiceDiagnosticsOn, VOICE_DIAGNOSTICS_KEY } from "../shared/voice-diagnostics.js";
 import { plainError } from "../../../shared/user-facing.js";
 import { CONTINUATION_KEY } from '../../../shared/task-continuation.js';
@@ -1770,7 +1770,15 @@ $<HTMLInputElement>("connector").addEventListener("change", event => {
 
  return; }
     await chrome.storage.local.set({ [CONNECTOR_ENABLED_KEY]: enabled });
-    setStatus(status, enabled ? "已打开，Claude Code、Codex 现在可以派任务了。" : "已关闭，它们不能再派任务。", "ok");
+
+    if (!enabled) { setStatus(status, "已关闭，它们不能再派任务。", "ok");
+
+ return; }
+    const reply = await chrome.runtime.sendMessage({ type: CONNECTOR_ENABLE_MESSAGE }) as ConnectorEnableReply | undefined;
+
+    if (reply?.state === "restarting") setStatus(status, "正在重启 By Your Side 以连上，侧栏会关一下，对话都在。", "ok");
+    else if (reply?.state === "busy") setStatus(status, "已打开。当前任务做完后，关掉再打开这个开关就能连上。", "ok");
+    else setStatus(status, "已打开，Claude Code、Codex 现在可以派任务了。", "ok");
   }, error => { input.checked = !enabled; setStatus(status, `没有保存：${plainError(error, "请再试一次")}`, "err"); });
 });
 bindToggle($<HTMLInputElement>("mini-apps"), MINI_APPS_KEY, $("labs-status"), (on) => (on ? "已打开，下一个问题起生效。" : "已关闭，已有的小程序不再显示。"));

@@ -357,6 +357,7 @@ const connector = installConnector({
 
  return c.spoken(text, undefined, undefined, true); },
   stop: id => controller(id).stop(),
+  busy: () => [...controllers.values()].some(c => c.running()),
 });
 
 const voiceRelay = new VoiceRelay(msg => transport.sendClientMessage(msg), panelConversation,async(id,input)=>{
@@ -2843,6 +2844,7 @@ spoken: async (text: string, context?: PageContext, card?: NudgeCard, typed = fa
   return sent;
 },
 stop: () => requestPanelControl("abort"),
+running: () => lastStatus !== "idle",
 notice: emitNotice,
 worksOn: isControllerWorkingOnTab,
 pauseFromPage: (tabId: number) => { void handleTakeover(tabId); requestPanelControl("pause", tabId); },

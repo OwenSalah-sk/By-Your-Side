@@ -4,6 +4,12 @@ export const CONNECTOR_HOST_NAME = "com.byyourside.connector";
 
 export const CONNECTOR_ENABLED_KEY = "connectorEnabled";
 
+export const CONNECTOR_REOPEN_KEY = "connectorReopenSettings";
+
+export const CONNECTOR_ENABLE_MESSAGE = "connector-enable";
+
+export type ConnectorEnableReply = { state: "connected" | "restarting" | "busy" };
+
 export const CONNECTOR_TASK_MAX_CHARS = 4000;
 
 export const CONNECTOR_CLIENT_MAX_CHARS = 60;

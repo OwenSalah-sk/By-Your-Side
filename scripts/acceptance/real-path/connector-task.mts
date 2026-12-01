@@ -89,6 +89,7 @@ try {
   await rp.evaluate(settings, 'document.querySelector("#connector").scrollIntoView({ block: "center" }); true');
   await rp.click(settings, "#connector");
   await until(async () => await rp.evaluate(settings, 'chrome.storage.local.get("connectorEnabled").then(s => s.connectorEnabled === true && document.querySelector("#connector").checked)') || undefined, 15_000, "打开开关");
+  await until(async () => await rp.evaluate(settings, 'document.querySelector("#labs-status")?.textContent.includes("现在可以派任务")') || undefined, 15_000, "设置页说已打开并连上");
   await rp.screenshot(settings, join(artifacts, "1-settings-on.png"));
   await until(async () => existsSync(join(connectorHome, "connector.sock")) || undefined, 90_000, "扩展连上电脑端程序", 500);
 
