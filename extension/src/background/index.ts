@@ -73,6 +73,7 @@ import { programDeadlineExpired } from "../../../shared/timeouts.js";
 import { ASK_MENU_ID, ASK_STORE, EXPLAIN_PROMPT, TEACH_MENU_ID, TEACH_PAGE_DRAFT, TEACH_SELECTION_DRAFT, clipSelection, type PendingAsk } from "../shared/ask-selection.js";
 
 import { workerTabControl } from "./worker-tab-control.js";
+import { installConnector } from "./connector.js";
 import { fillUndoView, noteFillUndoRun, resetFillUndo, restoreFills, watchFillUndo } from "./fill-undo.js";
 import {
   clearCursorStatus,
@@ -263,6 +264,8 @@ const skillPackages = installSkillPackages({ conversationForWindow, send: messag
 
 const transport = new Uplink({
  onServerMessage(msg) {
+   connector.receive(msg);
+
    if (skillPackages.receive(msg)) return;
 
    if (msg.type === "reading_kind_result") { reading.judged(msg);
@@ -341,6 +344,19 @@ const reading = installReading({
   voice: pttVoice,
   act: (id, text, context) => controller(id).spoken(text, context, undefined, true),
   stopTask: id => controller(id).stop(),
+});
+
+const connector = installConnector({
+  send: message => transport.sendClientMessage(message),
+  show: id => { if (!connectedPanels.size) { followFocused(id);
+
+ return; }
+
+ for (const port of connectedPanels) selectInPanel(port, id); },
+  run: async (id, text) => { const c = controller(id); await c.ready;
+
+ return c.spoken(text, undefined, undefined, true); },
+  stop: id => controller(id).stop(),
 });
 
 const voiceRelay = new VoiceRelay(msg => transport.sendClientMessage(msg), panelConversation,async(id,input)=>{

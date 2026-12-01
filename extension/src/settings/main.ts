@@ -16,6 +16,7 @@ import { SELECTION_BAR_KEY, READING_ALOUD_KEY, isSelectionBarOff, isReadingAloud
 import { NUDGE_KEY, isNudgeOn } from "../shared/nudge.js";
 import { BROWSE_ON_KEY, isBrowseOn } from "../shared/browse-habits.js";
 import { isMiniAppsOn, MINI_APPS_KEY } from "../shared/mini-apps.js";
+import { CONNECTOR_ENABLED_KEY } from "../../../shared/connector.js";
 import { isVoiceDiagnosticsOn, VOICE_DIAGNOSTICS_KEY } from "../shared/voice-diagnostics.js";
 import { plainError } from "../../../shared/user-facing.js";
 import { CONTINUATION_KEY } from '../../../shared/task-continuation.js';
@@ -1393,6 +1394,7 @@ async function reloadSettings(): Promise<void> {
   $<HTMLInputElement>("browse-habits").checked = isBrowseOn(stored[BROWSE_ON_KEY]);
   renderBrowseState(isBrowseOn(stored[BROWSE_ON_KEY]));
   $<HTMLInputElement>("mini-apps").checked = isMiniAppsOn(stored[MINI_APPS_KEY]);
+  void chrome.permissions.contains({ permissions: ["nativeMessaging"] }).then(granted => { $<HTMLInputElement>("connector").checked = granted && stored[CONNECTOR_ENABLED_KEY] === true; }, () => {});
   $<HTMLInputElement>("voice-diagnostics").checked = isVoiceDiagnosticsOn(stored[VOICE_DIAGNOSTICS_KEY]);
   $<HTMLInputElement>("continuous-delegation").checked = stored[CONTINUATION_KEY] === true;
   openThreads.checked = stored[OPEN_THREADS_KEY] !== false;
@@ -1757,6 +1759,20 @@ bindToggle($<HTMLInputElement>("browse-habits"), BROWSE_ON_KEY, $("habits-status
   return on ? "已开启。" : "已暂停，已记的操作保留。";
 });
 bindToggle($<HTMLInputElement>("edge-entry"), EDGE_ENTRY_KEY, $("translation-status"), (on) => (on ? "已打开，网页右边缘会停着翻译入口。" : "已关闭，⌥T 和侧栏按钮照常可用。"));
+$<HTMLInputElement>("connector").addEventListener("change", event => {
+  const input = event.currentTarget as HTMLInputElement;
+  const enabled = input.checked;
+  const status = $("labs-status");
+  const granted = enabled ? chrome.permissions.request({ permissions: ["nativeMessaging"] }) : Promise.resolve(true);
+
+  void granted.then(async ok => {
+    if (!ok) { input.checked = false; setStatus(status, "没有打开：需要允许 By Your Side 和电脑上的程序通信。", "err");
+
+ return; }
+    await chrome.storage.local.set({ [CONNECTOR_ENABLED_KEY]: enabled });
+    setStatus(status, enabled ? "已打开，Claude Code、Codex 现在可以派任务了。" : "已关闭，它们不能再派任务。", "ok");
+  }, error => { input.checked = !enabled; setStatus(status, `没有保存：${plainError(error, "请再试一次")}`, "err"); });
+});
 bindToggle($<HTMLInputElement>("mini-apps"), MINI_APPS_KEY, $("labs-status"), (on) => (on ? "已打开，下一个问题起生效。" : "已关闭，已有的小程序不再显示。"));
 bindToggle($<HTMLInputElement>("voice-diagnostics"), VOICE_DIAGNOSTICS_KEY, $("labs-status"), (on) => (on ? "已打开，输入框“+”菜单里多了“语音诊断”。" : "已关闭。"));
 bindToggle($<HTMLInputElement>('continuous-delegation'), CONTINUATION_KEY, $('labs-status'), on => on ? '已打开，可在原页面限时关注结果。' : '已关闭，自动关注和续做将中止，原任务记录保留。');
