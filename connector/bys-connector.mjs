@@ -323,7 +323,7 @@ function hostManifestDirs() {
   if (platform() === "darwin") {
     const base = join(home, "Library", "Application Support");
 
-    return ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Canary", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser"].map((name) => join(base, name, "NativeMessagingHosts"));
+    return ["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Canary", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser", "Citro Labs/ego lite"].map((name) => join(base, name, "NativeMessagingHosts"));
   }
 
   if (platform() === "linux") {
