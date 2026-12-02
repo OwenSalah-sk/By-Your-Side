@@ -6,17 +6,18 @@ import { loadModelPlan, modelStorageItems } from "../../acceptance/real-path/inp
 import { observeTurn, type TurnSnapshot } from "../../maintenance/replay-panel.mts";
 import { settlementOf, turnRuns } from "../../maintenance/replay-row.mts";
 import { installAudit, installBudget, networkUsage } from "../instrumentation.mts";
+import { supplementary, supplements } from "./supplements.mjs";
 import { scenario, training, holdout, rounds, model } from "./tasks.mjs";
 
 const [task, rawSeed, distPath, output] = process.argv.slice(2);
 const seed = Number(rawSeed);
-if (!training.concat(holdout).includes(task) || !rounds.includes(seed) || !distPath || !output) throw new Error("Expected task, seed, frozen extension directory, fresh output directory");
+if (!training.concat(holdout, supplements).includes(task) || !rounds.includes(seed) || !distPath || !output) throw new Error("Expected task, seed, frozen extension directory, fresh output directory");
 const dist = resolve(distPath), out = resolve(output);
 await mkdir(out);
 const plan = await loadModelPlan(model);
 if (plan.credential.type !== "oauth") throw new Error("ChatGPT subscription required");
 plan.credential.refresh = "";
-const fixture = await scenario(task, seed);
+const fixture = await (supplements.includes(task) ? supplementary : scenario)(task, seed);
 type Event = { type: string; runId?: string; time: string; data: Record<string, any> };
 const readTrace = `new Promise((resolve,reject)=>{const r=indexedDB.open('sideagent-diagnostics');r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result;if(!db.objectStoreNames.contains('trace-lines')){db.close();resolve([]);return}const tx=db.transaction('trace-lines');const q=tx.objectStore('trace-lines').getAll();q.onsuccess=()=>resolve(q.result.map(x=>JSON.parse(x.line)));tx.oncomplete=()=>db.close()}})`;
 const row: Record<string, any> = { task, seed, model, headed:true, success:false, correctMs:null, verifiedMs:null,
@@ -25,7 +26,7 @@ let rp: Awaited<ReturnType<typeof launchRealPath>> | undefined, panel = "", work
 let readNetwork: Awaited<ReturnType<typeof networkUsage>> | undefined;
 let attempted = false;
 try {
-  rp = await launchRealPath({ dist, headed:true });
+  rp = await launchRealPath({ dist, headed:true, chromeArgs:["--disable-backgrounding-occluded-windows","--disable-renderer-backgrounding","--disable-background-timer-throttling"] });
   const browser = rp;
   const first = (await browser.targets()).find(t => t.url === "about:blank")!;
   work = await browser.attach(first.targetId);
@@ -50,6 +51,10 @@ try {
   const source = String(await browser.evaluate(work, "document.body.innerText"));
   row.sourceHash = createHash("sha256").update(source).digest("hex");
   row.request = fixture.prompt;
+  await browser.cdp.send("Emulation.setFocusEmulationEnabled",{enabled:true},panel);
+  await browser.evaluate(panel,"window.__benchFrames=0;requestAnimationFrame(()=>{window.__benchFrames++;requestAnimationFrame(()=>window.__benchFrames++)});true");
+  await until(async()=>await browser.evaluate(panel,"document.visibilityState==='visible' && window.__benchFrames===2"),8000,"visible panel painting");
+  await browser.evaluate(panel,"window.__benchWasHidden=false;document.addEventListener('visibilitychange',()=>{if(document.hidden)window.__benchWasHidden=true});true");
   await browser.focusForTyping(panel,"#input");
   await browser.typeText(panel,fixture.prompt);
   const typed = await browser.evaluate(panel, "document.querySelector('#input').value");
@@ -74,6 +79,8 @@ try {
   const turn = await browser.evaluate(panel,"window.__bysReplayTurn.read()") as TurnSnapshot;
   const targets = (await browser.targets()).filter(t => t.type==="page");
   const result = await fixture.score({rp:browser, work, targets, urls:targets.map(t=>t.url), answer:turn.answer, audit:await audit?.(), commands:(await budget?.read())?.log ?? []});
+  row.surfaceVisible = await browser.evaluate(panel,"!document.hidden && !window.__benchWasHidden");
+  if (!row.surfaceVisible) row.error ??= "panel became hidden";
   row.answer = turn.answer;
   row.evidence = result.evidence;
   row.success = !!(result.correct && !row.error && !turn.cardFailed && turn.answer.trim());
