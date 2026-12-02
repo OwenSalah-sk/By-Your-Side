@@ -6,6 +6,7 @@ import { HOST_PAGE_PROBES } from "../../shared/effect-policy.js";
 import { isSaveFileParams, rejectSaveFileParams, type SaveFileParams, type SavedFileReceipt } from "./artifacts-tool.js";
 import { fetchFailureReason, type FetchReply } from "./fetch-result.js";
 import { runSiteMethod } from "./site-methods.js";
+import { ProgramReadQueue } from "./program-read-queue.js";
 import { ProgramBudget } from "./program-budget.js";
 
 export interface ProgramStep {
@@ -38,6 +39,7 @@ interface ProgramOptions {
   code: string;
   input?: unknown;
   allowedMethods?: readonly string[];
+  parallelTabReads?: boolean;
   call(name: ToolName, params: Record<string, unknown>, stepId?: string, origin?: "readonly-poll", deadline?: number): Promise<unknown>;
   signal?: AbortSignal;
   id?: string;
@@ -180,7 +182,7 @@ export async function runBrowserProgram(options: ProgramOptions): Promise<{
   const isClosed = () => lifecycle.phase === "closed";
   const failure = () => lifecycle.phase === "running" ? undefined : lifecycle.error;
   let steps = 0;
-  let chain = Promise.resolve();
+  const queue = new ProgramReadQueue(options.parallelTabReads === true);
   let program: QuickJSHandle | undefined;
   const pending = new Set<QuickJSDeferredPromise>();
   const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
@@ -693,7 +695,8 @@ export async function runBrowserProgram(options: ProgramOptions): Promise<{
 
     const deferred = vm.newPromise();
     pending.add(deferred);
-    chain = chain.then(async () => {
+    const lane = queue.lane(target, params);
+    lane.tail = lane.tail.then(async () => {
       if (lifecycle.phase !== "running" || options.signal?.aborted) return;
       const id = `${options.id ?? "program"}/${++steps}`;
       const stepName = RPC_ALIASES[name] ?? (name === "waitFor" || name === "waitForElement" ? "wait_for" : name);
@@ -861,7 +864,7 @@ export async function runBrowserProgram(options: ProgramOptions): Promise<{
   } finally {
     lifecycle = { phase: "closed", error: failure() };
 
-    try { await chain; }
+    try { await queue.drained(); }
     finally {
       for (const deferred of pending) if (deferred.alive) deferred.dispose();
       program?.dispose();
