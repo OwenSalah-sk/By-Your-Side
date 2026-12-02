@@ -91,7 +91,7 @@ try {
   },150_000,"verified user-facing outcome",250);
   const turn = await browser.evaluate(panel,"window.__bysReplayTurn.read()") as TurnSnapshot;
   const targets = (await browser.targets()).filter(t => t.type==="page");
-  const result = await fixture.score({rp:browser, work, targets, urls:targets.map(t=>t.url), answer:turn.answer, audit:await audit?.(), commands:(await budget?.read())?.log ?? []});
+  const result = await fixture.score({rp:browser, panel, work, targets, urls:targets.map(t=>t.url), answer:turn.answer, audit:await audit?.(), commands:(await budget?.read())?.log ?? []});
   row.surfaceVisible = await browser.evaluate(panel,"!document.hidden && !window.__benchWasHidden");
   if (!row.surfaceVisible) row.error ??= "panel became hidden";
   row.answer = turn.answer;

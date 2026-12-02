@@ -46,14 +46,15 @@ export async function supplementary(id, seed) {
     urls: id === "five-tabs" ? labels.map((_,i)=>origin+"/"+i) : [origin+"/0"],
     ready: id === "five-tabs" ? labels[0] : "本周讲座", origin,
     prompt: id === "five-tabs" ? "核对打开的五张点验表，按岩松、石竹、海棠、紫杉、银杏顺序列出每张表的当前编号，保留全部页面。" : "请核对这个视频有哪些中文字幕轨道，给出轨道地址。如果没有就说明实际查到了什么。",
-    score: async ({answer,urls}) => {
+    score: async ({answer,urls,rp,panel}) => {
       if (id === "five-tabs") {
         const positions=ids.map(value=>answer.indexOf(value));
         const preserved=labels.every((_,i)=>urls.includes(origin+"/"+i));
         return {correct:positions.every((n,i)=>n>=0 && (!i || n>positions[i-1])) && preserved,evidence:{positions,preserved}};
       }
-      const has=answer.includes("/subs.vtt");
-      return {correct:id==="tracks" ? has && /中文|zh/i.test(answer) : !has && /没有|无|未.{0,5}(找到|发现|提供|检测到)|0\s*条/.test(answer), evidence:{hasTrackUrl:has}};
+      const links=await rp.evaluate(panel,"[...document.querySelectorAll('#messages .msg.assistant[data-delivery-kind=finding]')].at(-1) ? [...[...document.querySelectorAll('#messages .msg.assistant[data-delivery-kind=finding]')].at(-1).querySelectorAll('a[href]')].map(a=>a.href) : []");
+      const has=answer.includes(origin+"/subs.vtt") || links.includes(origin+"/subs.vtt");
+      return {correct:id==="tracks" ? has && /中文|zh/i.test(answer) : !has && /没有|无|未.{0,5}(找到|发现|提供|检测到)|0\s*条/.test(answer), evidence:{hasTrackUrl:has,links}};
     },close:()=>new Promise(resolve=>{site.closeAllConnections();site.close(resolve);}),
   };
 }
