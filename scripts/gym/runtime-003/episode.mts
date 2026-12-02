@@ -35,6 +35,11 @@ try {
     const page = await browser.attach(target.targetId);
     await until(async () => await browser.evaluate(page, "document.readyState==='complete' && !!document.querySelector('main')"), 15_000, "additional page");
   }
+  const studyWidth=process.env.BYS_RESEARCH_VIEWPORT_WIDTH;
+  if (studyWidth) {
+    if (!["620","1280"].includes(studyWidth)) throw new Error("Unregistered viewport");
+    await browser.cdp.send("Emulation.setDeviceMetricsOverride",{width:Number(studyWidth),height:760,deviceScaleFactor:1,mobile:false},work);
+  }
   await browser.cdp.send("Page.navigate", { url:fixture.urls[0] }, work);
   await until(async () => await browser.evaluate(work, `location.href===${JSON.stringify(fixture.urls[0])} && document.body?.innerText.includes(${JSON.stringify(fixture.ready)})`), 20_000, "source document");
   panel = await browser.attach(await browser.openSidePanel());
@@ -51,6 +56,10 @@ try {
   const source = String(await browser.evaluate(work, "document.body.innerText"));
   row.sourceHash = createHash("sha256").update(source).digest("hex");
   row.request = fixture.prompt;
+  if (studyWidth) {
+    row.viewport = await browser.evaluate(work,"innerWidth");
+    if (row.viewport !== Number(studyWidth)) throw new Error("Unexpected content viewport");
+  }
   await browser.cdp.send("Emulation.setFocusEmulationEnabled",{enabled:true},panel);
   await browser.evaluate(panel,"window.__benchFrames=0;requestAnimationFrame(()=>{window.__benchFrames++;requestAnimationFrame(()=>window.__benchFrames++)});true");
   await until(async()=>await browser.evaluate(panel,"document.visibilityState==='visible' && window.__benchFrames===2"),8000,"visible panel painting");

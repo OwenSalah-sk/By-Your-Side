@@ -1,8 +1,21 @@
 import { createServer } from "node:http";
 
-export const supplements = ["tracks", "no-tracks", "five-tabs", "public-path"];
+export const supplements = ["tracks", "no-tracks", "five-tabs", "public-path", "public-location"];
 
 export async function supplementary(id, seed) {
+  if (id === "public-location") {
+    const root="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/";
+    const start=root+"Status/301", destination=root+"Headers/Location";
+    return { urls:[start],ready:"301 Moved Permanently",
+      prompt:"从当前 301 文档的正文进入 Location 响应头说明页，最后留在该文档。根据说明回答：除了重定向，创建资源时使用哪个状态码？Location 的值能否写成相对 URL？",
+      score:async({rp,work,answer})=>{
+        const history=await rp.cdp.send("Page.getNavigationHistory",{},work);
+        const visited=history.entries.slice(0,history.currentIndex+1).map(e=>e.url.split("#")[0]);
+        const route=visited.includes(start) && visited.at(-1)===destination;
+        const matched=/201/.test(answer) && /相对|relative/i.test(answer) && !/不能.{0,10}相对|不允许.{0,10}相对|只能.{0,8}绝对/.test(answer);
+        return {correct:route&&matched,evidence:{route,visited,matched}};
+      },close:async()=>{} };
+  }
   if (id === "public-path") {
     const root="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/";
     const pages=["Status/503","Headers/Retry-After","Headers/Date"].map(path=>root+path);
