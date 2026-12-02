@@ -1,3 +1,4 @@
+import { linkOwnsPoint, wrappedLinkPoint } from "../shared/wrapped-link.js";
 import {replaceEditableText} from "../shared/editable-text.js";
 import { readInputRange } from "../shared/range-input.js";
 import type { InputRangeReadout } from "../../../shared/page-readout.js";
@@ -255,6 +256,11 @@ import { FILL_UNDO_SUBMIT } from "../relay.js";
     }
   }
 
+  const fragmentKeys = new WeakMap<Element, string>();
+  function checkFragmentKey(el: Element, key?: string | null): void {
+    if (key && fragmentKeys.get(el) !== key) throw new Error("TARGET_GONE: 链接已替换，操作未执行。");
+  }
+
   let pointLock: Element | null = null;
 
   let nameLock: { target: string; el: Element } | null = null;
@@ -308,27 +314,38 @@ import { FILL_UNDO_SUBMIT } from "../relay.js";
 
       if (r.width === 0 && r.height === 0) throw new Error("元素不可见（零尺寸）");
 
-      return { x: r.x, y: r.y, width: r.width, height: r.height };
+      if (el.localName === "a" && el.ownerDocument === document && el.getClientRects().length > 1) {
+        const key = fragmentKeys.get(el) ?? crypto.getRandomValues(new Uint32Array(4)).join("-");
+        fragmentKeys.set(el, key);
+        return { ...r, fragmentKey: key };
+      }
+      return r;
     },
 
-    confirmForClick(target: string): SideAgentRect {
+    confirmForClick(target: string, fragmentKey?: string | null) {
       const el = mustResolveNamed(target, "点击");
       scrollIntoView(el);
       const r = topViewportRect(el);
 
       if (r.width === 0 && r.height === 0) throw new Error("元素不可见（零尺寸）");
-      assertHits(el, r.x + r.width / 2, r.y + r.height / 2);
+      checkFragmentKey(el, fragmentKey);
+      const point = fragmentKey ? wrappedLinkPoint(el) : undefined;
+      const href = el instanceof HTMLAnchorElement ? el.href : "";
+      if (point && !linkOwnsPoint(el, point[0], point[1], href)) throw new Error("链接片段被遮挡，操作未执行。");
+      assertHits(el, point?.[0] ?? r.x + r.width / 2, point?.[1] ?? r.y + r.height / 2);
 
-      return { x: r.x, y: r.y, width: r.width, height: r.height };
+      return point ? { ...r, hitPoint: point, fragmentHref: href } : r;
     },
 
-    hitTestAt(target: string, x: number, y: number): { hit: true } {
+    hitTestAt(target: string, x: number, y: number, fragmentKey?: string | null, href?: string | null): { hit: true } {
       const el = mustResolveNamed(target, "点击");
 
       if (!el.isConnected) {
         throw new Error(`ref ${target} 已失效，操作未执行。请重新 snapshot，在当前页面确认目标并使用新的 ref；不要继续重试旧 ref。`);
       }
 
+      checkFragmentKey(el, fragmentKey);
+      if (href && !linkOwnsPoint(el, x, y, href)) throw new Error("链接命中目标已变化，操作未执行。");
       assertHits(el, x, y);
       nameLock = null;
 
