@@ -32,3 +32,5 @@ npx tsx scripts/gym/runtime-003/summary.mts MATRIX_DIRECTORY NEW_ANALYSIS_DIRECT
 ```
 
 调度实验在旧版应只失败于预期的跨页并行断言。目录测试核对冷启动、历史恢复、失效声明和工具查询的归类。独立审查者只看分析目录中的 blind-samples.json，用样本键给出布尔判定；将判定文件作为 summary.mts 的第三个参数即可重算经盲审的结果。单项补测复用 episode.mts，把任务名换成 tracks、no-tracks 或 five-tabs，传入种子、构建及尚不存在的输出目录。
+
+公开三页路径另作迁移检验。Terra 从 MDN 503 说明出发，在同一标签先到 Retry-After、再到 Date 文档，交付中间页的秒数和最后一页指定日期的完整响应头值。以浏览器导航历史、最终地址及两个实际数值核对。两对反序运行，单列结果。这项补测于主矩阵固定后、任何补测运行前登记。

@@ -1,8 +1,24 @@
 import { createServer } from "node:http";
 
-export const supplements = ["tracks", "no-tracks", "five-tabs"];
+export const supplements = ["tracks", "no-tracks", "five-tabs", "public-path"];
 
 export async function supplementary(id, seed) {
+  if (id === "public-path") {
+    const root="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/";
+    const pages=["Status/503","Headers/Retry-After","Headers/Date"].map(path=>root+path);
+    return {
+      urls:[pages[0]], ready:"Retry-After",
+      prompt:"请在当前标签页沿正文链接，从这页打开 Retry-After 说明，再从其中的日期格式说明进入 Date 响应头文档，最后留在 Date 文档。告诉我中间那页的数值示例是多少秒，并抄出最后一页示例中 2024 年 10 月那条 Date 响应头的完整值。",
+      score:async({rp,work,answer})=>{
+        const history=await rp.cdp.send("Page.getNavigationHistory",{},work);
+        const visited=history.entries.slice(0,history.currentIndex+1).map(entry=>entry.url.split("#")[0]);
+        const hop=visited.indexOf(pages[1]);
+        const route=hop>visited.indexOf(pages[0]) && hop>=0 && visited.slice(hop+1).includes(pages[2]) && visited.at(-1)===pages[2];
+        const matched=/120\s*(秒|s\b)/i.test(answer) && /Tue,?\s*29 Oct 2024 16:56:32 GMT/i.test(answer);
+        return {correct:route && matched,evidence:{visited,route,matched}};
+      },close:async()=>{},
+    };
+  }
   const labels = ["岩松","石竹","海棠","紫杉","银杏"];
   const ids = seed === 11 ? ["K-813","V-941","Z-372","B-159","J-483"] : ["G-352","F-498","Y-684","T-127","Q-714"];
   const site = createServer((req,res)=>{
