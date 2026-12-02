@@ -62,7 +62,6 @@ try {
     if (row.viewport !== Number(studyWidth)) throw new Error("Unexpected content viewport");
     const header = task === "public-location" ? "Location" : "Retry-After";
     row.linkBoxes = await browser.evaluate(work,`[...document.querySelectorAll('main p a')].filter(a=>a.textContent.trim()===${JSON.stringify(header)}).map(a=>({pieces:a.getClientRects().length,width:a.getBoundingClientRect().width}))`);
-  
   }
   await browser.cdp.send("Emulation.setFocusEmulationEnabled",{enabled:true},panel);
   await browser.evaluate(panel,"window.__benchFrames=0;requestAnimationFrame(()=>{window.__benchFrames++;requestAnimationFrame(()=>window.__benchFrames++)});true");

@@ -10,6 +10,7 @@ on:
         options:
           - core
           - session-durability
+          - runtime-003
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -17,6 +18,7 @@ permissions:
   contents: read
 jobs:
   isolated:
+    if: inputs.suite != 'runtime-003'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -43,3 +45,29 @@ jobs:
           name: e2e-isolated-evidence
           path: out/
           if-no-files-found: ignore
+
+  runtime-research:
+    if: inputs.suite == 'runtime-003'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [base, catalog, pointer]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx --yes playwright install --with-deps chromium
+      - name: Locate isolated Chrome
+        run: echo "EGO_ACCEPTANCE_CHROME=$(find ~/.cache/ms-playwright -type f -name chrome -path '*chrome-linux*' | head -1)" >> "$GITHUB_ENV"
+      - run: node scripts/gym/runtime-003/ci.mjs ${{ matrix.arm }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-003-${{ matrix.arm }}
+          path: ${{ runner.temp }}/runtime-003-evidence
+          if-no-files-found: error
