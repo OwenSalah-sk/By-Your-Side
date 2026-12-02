@@ -17,8 +17,25 @@ const verdicts: Record<string,boolean> | null = auditFile ? load(auditFile) : nu
 const blind = new Map<string,object>();
 const floor = (values:number[])=>values.length ? values.slice().sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1] : null;
 const stats = (values:number[])=>({n:values.length,p50:median(values),p95:floor(values),total:values.length ? values.reduce((a,b)=>a+b,0) : null});
+function pathStats(path:string) {
+  let lines:string;
+  try { lines=readFileSync(path,"utf8"); } catch { return null; }
+  const trace=lines.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line));
+  const spans:number[]=[];
+  let sent:number|undefined, end:number|undefined, checked:number|undefined, tools:number|undefined;
+  for (const e of trace) {
+    const at=Date.parse(e.time);
+    if (e.type==="model_request") { sent=at; tools??=e.data.toolCount; }
+    if (e.type==="message_end" && e.data.message?.role==="assistant" && sent!==undefined) { spans.push(at-sent); sent=undefined; }
+    if (e.type==="agent_end") end=at;
+    if (e.type==="fact_check_delivery" || e.type==="goal_check_span" && e.data.phase==="end") checked=at;
+  }
+  return {firstToolCount:tools,mainSpanMs:spans.reduce((n,v)=>n+v,0),
+    removableTerminalUpperMs:spans.length>1?spans.at(-1):0,postModelChecksMs:end&&checked?Math.max(0,checked-end):null};
+}
 const rows = registration.plan.map(({task,seed,arm}:{task:string;seed:number;arm:string})=>{
-  const row=load(join(matrix,`${seed}-${task}-${arm}`,"result.json"));
+  const folder=join(matrix,`${seed}-${task}-${arm}`);
+  const row=load(join(folder,"result.json"));
   if (row.task!==task || row.seed!==seed || row.model!==model) throw new Error("Mismatched episode identity");
   const gold=task==="reading" ? "429，规定时间内请求过多，Retry-After，3600 秒" : task==="headers" ? "HTTP 日期或延迟秒数，非负整数，示例 120" :
     task==="cross" ? (seed===11?"WK-738、松涛组、17":"WK-926、山岚组、24") :
@@ -38,6 +55,8 @@ const rows = registration.plan.map(({task,seed,arm}:{task:string;seed:number;arm
     physical:row.observedHttpCalls??null,usageReports:callsWithTokens.length,tokens:row.httpTokens??null,
     cached:row.httpUsageComplete?total("cached_tokens"):null,outputTokens:row.httpUsageComplete?total("output_tokens"):null,
     calls:row.tools??[],efforts:[...new Set((row.timeline??[]).filter((e:any)=>e.event==="model_request").map((e:any)=>e.effort))],
+    firstInput:row.usage?.length ? ["input","cacheRead","cacheWrite"].reduce((n,k)=>n+(row.usage[0][k]??0),0) : null,
+    path:pathStats(join(folder,"trace.jsonl")),
     error:row.error??(!row.success?"task assertion failed":!correct?"blind review rejected":null)};
 });
 put("blind-samples.json",Object.fromEntries([...blind].sort((a,b)=>a[0].localeCompare(b[0]))));
@@ -54,7 +73,8 @@ const group=(selected: string[])=>{
   const arms=Object.fromEntries((["base","candidate"] as const).map(arm=>[arm,{
     completed:relevant.filter(p=>p[arm].correct).length,planned:relevant.length,
     ms:stats(good.map(p=>p[arm].verified)), visibleMs:stats(good.map(p=>p[arm].visible)),
-    calls:stats(good.map(p=>p[arm].main)),httpCalls:stats(counted.map(p=>p[arm].physical)),tokens:stats(counted.map(p=>p[arm].tokens)),
+    calls:stats(good.map(p=>p[arm].main)),allRecordedCalls:stats(relevant.filter(p=>p[arm].main!==null).map(p=>p[arm].main)),
+    allCompleteTokenRows:stats(relevant.filter(p=>p[arm].tokens!==null).map(p=>p[arm].tokens)),httpCalls:stats(counted.map(p=>p[arm].physical)),tokens:stats(counted.map(p=>p[arm].tokens)),
     cached:stats(counted.map(p=>p[arm].cached)),output:stats(counted.map(p=>p[arm].outputTokens)),
   }]));
   return {...arms,paired:good.length,tokenPairs:counted.length,medianPairedTimeGain:median(good.map(p=>1-p.candidate.verified/p.base.verified)),
