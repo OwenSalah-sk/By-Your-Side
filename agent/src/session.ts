@@ -1,3 +1,4 @@
+import { createToolCatalog } from "./tool-catalog.js";
 import { intactTranslationRequest, namedTranslationTargets, translationDestination, type TranslationIntent } from './translation-permission.js';
 import { calculationIssue, interfaceIssue } from "../../shared/answer-cards.js";
 import { programIssue } from "../../shared/ui-program.js";
@@ -956,7 +957,7 @@ if(required.includes(key))candidates.set(key,attachment);
 
  return !!schema?.properties?.target; },
           })] : []),
-          ...(sendOptions ? [createSendUserMessageTool(sendOptions)] : []),
+          ...(sendOptions ? [createSendUserMessageTool(sendOptions), createToolCatalog(() => resultHost?.session?.getActiveToolNames() ?? [])] : []),
           ...(artifactStore ? [createArtifactsTool({ emit: event => callbacks.emit(event), store: artifactStore })] : []),
           createAnswerUiGuideTool(() => productContext?.miniApps?.() ?? Promise.resolve(false)),
           createReadAttachmentTool(() => resultHost?.userAttachments() ?? [], file => resultHost?.downloadedOriginal(file), () => resultHost?.modelSeesImages() ?? false, name => earlierResultContent(resultHost?.session?.agent.state.messages, name)),

@@ -1,3 +1,4 @@
+import { projectToolCatalog } from "./tool-catalog.js";
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
@@ -20,7 +21,7 @@ import { composeSystemPrompt } from "./system-prompt.js";
 
 const ctx: Context = BACKGROUND_CONTEXT;
 
-const REPLAY_SAFE = new Set(["snapshot", "screenshot", "read_element", "read_elements", "scroll", "hover", "tabs", "fetch"]);
+const REPLAY_SAFE = new Set(["snapshot", "screenshot", "read_element", "read_elements", "scroll", "hover", "tabs", "fetch", "tool_catalog"]);
 
 const REPEAT_NOTE_AT = 3;
 const REPEAT_TRACKED_TOOLS = new Set(["tabs", "snapshot", "read_element", "read_elements", "browser_run"]);
@@ -234,7 +235,7 @@ export class DurableAgentLoop implements AgentLoop {
       const system = { role: "system" as const, content: "", sections: { instructions: `<instructions>\n${next.systemPrompt(this.base)}\n</instructions>` }, toolsAdded: this.durableTools.filter(tool => next.toolNames.includes(tool.name)).map(toToolDeclaration), timestamp: Date.now() };
       const level = this.options.effort?.(model) ?? "off";
       const stream = this.options.models.streamSimple(model, {
-        messages: [system, { role: "user", content: PROMPT_WARM_TEXT, timestamp: Date.now() }],
+        messages: projectToolCatalog([system, { role: "user", content: PROMPT_WARM_TEXT, timestamp: Date.now() }], next.toolNames),
       }, { sessionId, maxTokens: 16, signal: AbortSignal.any([warming.signal, AbortSignal.timeout(PROMPT_WARM_TIMEOUT_MS)]), ...(level === "off" ? {} : { reasoning: level }) });
       let failed = false;
       for await (const event of stream) if (event.type === "error") failed = true;
@@ -389,7 +390,7 @@ export class DurableAgentLoop implements AgentLoop {
   private async beforeRequest(messages: readonly Message[]): Promise<{ messages: readonly Message[] } | undefined> {
     const history = messages.map(message => message.role === "toolResult" ? guideResultForModel(message) : message);
     const next = this.hooks.has("context") ? [...await this.hooks.context(history as readonly HookMessage[])] as Message[] : history;
-    return { messages: systemFirst(this.options.repairingGoal?.() ? goalRepairMessages(next, this.active) : next) };
+    return { messages: systemFirst(this.options.repairingGoal?.() ? goalRepairMessages(next, this.active) : projectToolCatalog(next, this.active)) };
   }
 
   private async configure(): Promise<void> {
