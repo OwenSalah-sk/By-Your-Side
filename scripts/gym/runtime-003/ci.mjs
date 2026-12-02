@@ -26,6 +26,18 @@ const product=active==="pointer"?control:checkout("product",refs[active]);
 const dist=join(temp,"dist");
 const env={...process.env,SIDEAGENT_ACCEPTANCE_DIST:dist,SIDEAGENT_RECORD:"0"};
 execFileSync(process.execPath,["extension/build.mjs"],{cwd:product,env:{...env,SIDEAGENT_BUILD_DIST:dist},stdio:"inherit"});
+if(process.argv[3]==="replay") {
+  if(active!=="catalog")execFileSync("timeout",["-k","5s","380s",process.execPath,"--import","tsx","scripts/gym/runtime-003/public-link-replay.mts",evidence],{cwd:root,env,stdio:"inherit"});
+  if(active!=="pointer"){
+    const run=spawnSync(process.execPath,["--import","tsx","scripts/gym/runtime-003/read-schedule.mts",product],{cwd:root,encoding:"utf8"});
+    if(!run.stdout)throw new Error("No read-scheduler result: "+run.stderr);
+    writeFileSync(join(evidence,"read-schedule.json"),run.stdout);
+    const data=JSON.parse(run.stdout);
+    const failed=data.checks.filter(c=>!c.pass);
+    if(active==="base" ? run.status!==1 || failed.length!==1 || !failed[0].name.includes("overlap") : run.status!==0 || failed.length) throw new Error("Unexpected scheduler assertions");
+  }
+  process.exit(0);
+}
 const cases={
   base:["fragmented-link","steer-restores-superseded-answer","context-fit"],
   catalog:["steer-restores-superseded-answer","context-fit"],

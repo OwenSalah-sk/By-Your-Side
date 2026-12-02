@@ -52,7 +52,10 @@ export async function supplementary(id, seed) {
         const preserved=labels.every((_,i)=>urls.includes(origin+"/"+i));
         return {correct:positions.every((n,i)=>n>=0 && (!i || n>positions[i-1])) && preserved,evidence:{positions,preserved}};
       }
-      const links=await rp.evaluate(panel,"[...document.querySelectorAll('#messages .msg.assistant[data-delivery-kind=finding]')].at(-1) ? [...[...document.querySelectorAll('#messages .msg.assistant[data-delivery-kind=finding]')].at(-1).querySelectorAll('a[href]')].map(a=>a.href) : []");
+      const links=await rp.evaluate(panel,`(()=>{
+        const finding=[...document.querySelectorAll('#messages .msg.assistant[data-delivery-kind=finding]')].at(-1);
+        return Array.from(finding?.querySelectorAll('a[href]') ?? [],link=>link.href);
+      })()`);
       const has=answer.includes(origin+"/subs.vtt") || links.includes(origin+"/subs.vtt");
       return {correct:id==="tracks" ? has && /中文|zh/i.test(answer) : !has && /没有|无|未.{0,5}(找到|发现|提供|检测到)|0\s*条/.test(answer), evidence:{hasTrackUrl:has,links}};
     },close:()=>new Promise(resolve=>{site.closeAllConnections();site.close(resolve);}),

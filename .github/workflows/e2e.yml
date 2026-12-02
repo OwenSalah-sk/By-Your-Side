@@ -11,6 +11,7 @@ on:
           - core
           - session-durability
           - runtime-003
+          - runtime-003-replay
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -18,7 +19,7 @@ permissions:
   contents: read
 jobs:
   isolated:
-    if: inputs.suite != 'runtime-003'
+    if: inputs.suite != 'runtime-003' && inputs.suite != 'runtime-003-replay'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -47,7 +48,7 @@ jobs:
           if-no-files-found: ignore
 
   runtime-research:
-    if: inputs.suite == 'runtime-003'
+    if: inputs.suite == 'runtime-003' || inputs.suite == 'runtime-003-replay'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -66,7 +67,7 @@ jobs:
       - run: npx --yes playwright install --with-deps chromium
       - name: Locate isolated Chrome
         run: echo "EGO_ACCEPTANCE_CHROME=$(find ~/.cache/ms-playwright -type f -name chrome -path '*chrome-linux*' | head -1)" >> "$GITHUB_ENV"
-      - run: node scripts/gym/runtime-003/ci.mjs ${{ matrix.arm }}
+      - run: node scripts/gym/runtime-003/ci.mjs ${{ matrix.arm }} ${{ inputs.suite == 'runtime-003-replay' && 'replay' || 'checks' }}
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
