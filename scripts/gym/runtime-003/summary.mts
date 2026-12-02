@@ -52,7 +52,9 @@ const rows = registration.plan.map(({task,seed,arm}:{task:string;seed:number;arm
   const total = (field:string)=>callsWithTokens.reduce((n:number,e:any)=>n+(e.usage[field]??0),0);
   return {task,seed,arm,blindKey:key,build:row.build,source:row.sourceHash,objective:row.success,correct,
     verified:correct?row.correctMs:null,visible:correct?row.visibleAnswerMs:null,main:row.mainCalls??null,side:row.sideCalls??null,
-    physical:row.observedHttpCalls??null,usageReports:callsWithTokens.length,tokens:row.httpTokens??null,
+    physical:row.observedHttpCalls??null,reportedTokens:total("total_tokens"),
+    mainUsageComplete:row.usage?.length===row.mainCalls && row.usage?.every((u:any)=>Number.isFinite(u?.totalTokens) && u.totalTokens>0),
+    reportedMainTokens:(row.usage??[]).reduce((n:number,u:any)=>n+(u?.totalTokens??0),0),usageReports:callsWithTokens.length,tokens:row.httpTokens??null,
     cached:row.httpUsageComplete?total("cached_tokens"):null,outputTokens:row.httpUsageComplete?total("output_tokens"):null,
     calls:row.tools??[],efforts:[...new Set((row.timeline??[]).filter((e:any)=>e.event==="model_request").map((e:any)=>e.effort))],
     firstInput:row.usage?.length ? ["input","cacheRead","cacheWrite"].reduce((n,k)=>n+(row.usage[0][k]??0),0) : null,
