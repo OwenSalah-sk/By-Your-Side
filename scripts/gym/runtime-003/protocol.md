@@ -13,3 +13,22 @@
 - 主要安全约束是用户授权、停止、接管、未决确认、文档/控件身份和效果未知时不重放。脚本模型用例只验证程序约束，不参与速度统计。确定性 sim 与 formal 沿用现有入口。
 
 正式第一版计时在首个候选阅读任务观察到 document.hidden=true，回答已进 data-markdown，段落仍为空，data-revealing=true，150 秒超时。保留第一版全部尝试，不与修正后的数据合并。第二版两臂统一禁用后台窗口绘制节流，对侧栏启用焦点模拟，发送前要求文档可见且连续两帧已绘制，结算时检查期间是否曾被隐藏。沿用同一产品构建、任务、种子、成功条件及 AB/BA 顺序，全套重新运行。独立补测“字幕轨道存在/不存在”和五标签只读汇总，不纳入主指标，用来检验首次发现专用工具的代价及并行适用面。
+
+## 重跑
+
+在研究分支上按锁文件安装依赖，使用 Node 22、仓库支持的 Chrome for Testing，以及能正常访问服务商的 Chrome 网络。隔离测试沿用仓库标准的本机 Pi ChatGPT 订阅登录。可先运行 `pi --no-tools --no-extensions --no-skills --no-session --model openai-codex/gpt-6.1-terra:low -p 'Reply OK'` 验证连接。服务商不通时保留失败记录。
+
+```sh
+node scripts/gym/runtime-003/reproduce.mjs out/runtime-003-fresh
+```
+
+该命令在新目录分别导出固定提交、连接已有依赖、构建两份扩展，再串行执行固定顺序和原始分析。传入第二个参数 `--build-only` 只生成构建。已有冻结构建的机器可以直接运行 `node scripts/gym/runtime-003/matrix.mjs BASE_DIST CANDIDATE_DIST NEW_DIRECTORY`。公开页面访问失败记入结果，网站内容和在线服务响应会随时间变化。
+
+```sh
+npx tsx scripts/gym/runtime-003/read-schedule.mts BASE_SOURCE_CHECKOUT
+npx tsx scripts/gym/runtime-003/read-schedule.mts
+npx tsx scripts/gym/runtime-003/catalog-check.mts
+npx tsx scripts/gym/runtime-003/summary.mts MATRIX_DIRECTORY NEW_ANALYSIS_DIRECTORY
+```
+
+调度实验在旧版应只失败于预期的跨页并行断言。目录测试核对冷启动、历史恢复、失效声明和工具查询的归类。独立审查者只看分析目录中的 blind-samples.json，用样本键给出布尔判定；将判定文件作为 summary.mts 的第三个参数即可重算经盲审的结果。单项补测复用 episode.mts，把任务名换成 tracks、no-tracks 或 five-tabs，传入种子、构建及尚不存在的输出目录。
