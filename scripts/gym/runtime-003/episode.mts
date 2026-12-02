@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import {loadavg} from "node:os";
 import { launchRealPath, until, sleep } from "../../acceptance/real-path/harness.mts";
 import { loadModelPlan, modelStorageItems } from "../../acceptance/real-path/inproc-config.mts";
 import { observeTurn, type TurnSnapshot } from "../../maintenance/replay-panel.mts";
@@ -59,6 +60,9 @@ try {
   if (studyWidth) {
     row.viewport = await browser.evaluate(work,"innerWidth");
     if (row.viewport !== Number(studyWidth)) throw new Error("Unexpected content viewport");
+    const header = task === "public-location" ? "Location" : "Retry-After";
+    row.linkBoxes = await browser.evaluate(work,`[...document.querySelectorAll('main p a')].filter(a=>a.textContent.trim()===${JSON.stringify(header)}).map(a=>({pieces:a.getClientRects().length,width:a.getBoundingClientRect().width}))`);
+  
   }
   await browser.cdp.send("Emulation.setFocusEmulationEnabled",{enabled:true},panel);
   await browser.evaluate(panel,"window.__benchFrames=0;requestAnimationFrame(()=>{window.__benchFrames++;requestAnimationFrame(()=>window.__benchFrames++)});true");
@@ -69,6 +73,7 @@ try {
   const typed = await browser.evaluate(panel, "document.querySelector('#input').value");
   if (typed !== fixture.prompt) throw new Error("Prompt did not reach the input intact");
   await browser.evaluate(panel, observeTurn(fixture.prompt,[]));
+  row.loadBefore = loadavg();
   await browser.pressEnter(panel);
   attempted = true;
   let records: Event[] = [];
@@ -123,6 +128,7 @@ finally {
     await writeFile(join(out,"trace.jsonl"),records.map(e=>JSON.stringify(e)).join("\n")+"\n",{mode:0o600});
   }
   await rp?.close(); await rp?.remove(); await fixture.close();
+  row.loadAfter = loadavg();
   await writeFile(join(out,"result.json"),JSON.stringify(row,null,2));
   console.log(JSON.stringify({task,seed,success:row.success,ms:row.correctMs,calls:row.mainCalls,tokens:row.httpTokens,error:row.error}));
 }
