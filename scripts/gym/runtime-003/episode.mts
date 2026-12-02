@@ -50,8 +50,10 @@ try {
   const source = String(await browser.evaluate(work, "document.body.innerText"));
   row.sourceHash = createHash("sha256").update(source).digest("hex");
   row.request = fixture.prompt;
-  await browser.click(panel,"#input");
+  await browser.focusForTyping(panel,"#input");
   await browser.typeText(panel,fixture.prompt);
+  const typed = await browser.evaluate(panel, "document.querySelector('#input').value");
+  if (typed !== fixture.prompt) throw new Error("Prompt did not reach the input intact");
   await browser.evaluate(panel, observeTurn(fixture.prompt,[]));
   await browser.pressEnter(panel);
   attempted = true;
