@@ -5,7 +5,7 @@ import { UNSAVED_FIELDS_ALERT } from "../../shared/effect.js";
 import { untranslatedReadingWords, isReadingTranslationRepair } from './reading-translation.js';
 import { AnswerSources, citationEvidence } from "./answer-sources.js";
 import { isAnswerSource } from "../../shared/answer-source.js";
-import { pageReading, pageReadScope, IncompletePageSource, WHOLE_SOURCE_MAX_CHARS, type PageReadScope } from './page-reading.js';
+import { pageReading, pageReadScope, IncompletePageSource, WHOLE_SOURCE_MAX_CHARS, type PageReadScope, type PageReading } from './page-reading.js';
 import { goalEvidence, GOAL_PAGE_EVIDENCE_CHARS } from "./goal-evidence.js";
 import { parseCopyTextRange, type CopyTextRange } from "../../shared/copy-range.js";
 import type { PreparedCopy } from "../../shared/copied-field.js";
@@ -1696,6 +1696,19 @@ return;}
     return this.sourceScope.result;
   }
 
+  private wholeSourceUnavailable(preview: PageReading | null, full: PageReading | null, at: { exceedsLimit: boolean; role: PageRole; tabId: number; url: string }): 'empty' | 'prepare' {
+    if (this.continuationEnabled() && at.role === 'current' && !at.exceedsLimit) return 'prepare';
+    if (!preview?.text.trim() && !preview?.totalChars && !full?.text.trim() && !full?.totalChars) {
+      // WHY: an empty page (still loading, or a bot-check interstitial) has no partial source to misread; ending the run here stops tasks that must first act on or wait for the page.
+      this.runTrace.record('page_source_empty', { tabId: at.tabId, url: preview?.url ?? at.url });
+      return 'empty';
+    }
+    this.callbacks.setStatus('idle');
+    throw new IncompletePageSource(at.exceedsLimit
+      ? '这篇内容超过了单次完整读取的长度，暂时无法给出整篇分析。请指定要分析的章节。'
+      : '没有读到同一页面的完整正文，整篇分析尚未开始。请等页面加载完成后重试。');
+  }
+
   private async readUserPageForPrompt(context: PageContext | undefined, phase: "task" | "steer", role: PageRole = "current"): Promise<string | null> {
     const tabId = context?.tabId;
 
@@ -1739,15 +1752,8 @@ return;}
           const full = pageReading(fullRaw);
           if(epoch!==this.controlEpoch||run!==this.deliveryRunId()||this.hold.isHeld())return null;
           if (!full?.text.trim() || full.url !== (preview?.url ?? context.url) || full.totalChars !== full.text.length) {
-            if (this.continuationEnabled() && role === 'current' && !exceedsLimit) {
-              this.sourcePreparationOnly = true;
-              main = null;
-            } else {
-            this.callbacks.setStatus('idle');
-            throw new IncompletePageSource(exceedsLimit
-              ? '这篇内容超过了单次完整读取的长度，暂时无法给出整篇分析。请指定要分析的章节。'
-              : '没有读到同一页面的完整正文，整篇分析尚未开始。请等页面加载完成后重试。');
-            }
+            if (this.wholeSourceUnavailable(preview, full, { exceedsLimit, role, tabId, url: context.url }) === 'prepare') this.sourcePreparationOnly = true;
+            main = null;
           } else {
             main = full;
             mainLinks = mainTextLinksBlock(fullRaw);
