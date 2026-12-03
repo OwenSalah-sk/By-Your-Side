@@ -1,11 +1,12 @@
 import { Database, FlaskConical, ListChecks, Mic, MousePointer2, Palette, SlidersHorizontal, createElement } from 'lucide';
+import { clearSettingsNotice } from './feedback.js';
 
 const pages = [
   { id: 'models', label: '模型与连接', icon: SlidersHorizontal },
   { id: 'voice', label: '语音与朗读', icon: Mic },
   { id: 'web', label: '网页体验', icon: MousePointer2 },
   { id: 'tasks', label: '任务与通知', icon: ListChecks },
-  { id: 'appearance', label: '光球', icon: Palette },
+  { id: 'appearance', label: '外观', icon: Palette },
   { id: 'data', label: '记忆与数据', icon: Database },
   { id: 'labs', label: '实验功能', icon: FlaskConical },
 ] as const;
@@ -27,6 +28,8 @@ export function mountSettingsNavigation(beforeLeave: () => void): (page: Setting
   const show = (destination: SettingsDestination) => {
     const id = Object.hasOwn(aliases, destination) ? aliases[destination as keyof typeof aliases] : destination as SettingsPage;
     beforeLeave();
+    clearSettingsNotice();
+    window.scrollTo({ top: 0, behavior: 'instant' });
     for (const panel of document.querySelectorAll<HTMLElement>('[data-settings-panel]')) panel.hidden = panel.dataset.settingsPanel !== id;
     buttons.forEach(button => {
       button.classList.toggle('active', button.dataset.settingsPage === id);

@@ -34,7 +34,7 @@ export function renderSettings(): void {
         <span class="row-ctl pick"><span id="main-icon"></span><select id="main-model" class="sel" aria-label="主模型"></select><button id="main-pick" type="button" class="btn" hidden>去选服务商</button></span>
       </div>
       <div class="row fast-model-row">
-        <span class="row-main"><span class="row-title">快速模型</span><span class="row-desc">解释与翻译</span></span>
+        <span class="row-main"><span class="row-title">快速模型</span><span id="fast-desc" class="row-desc">解释与翻译</span></span>
         <span class="row-ctl"><select id="fast-model" class="sel" aria-label="快速模型"></select></span>
       </div>
       <div class="row backup-model-row">
@@ -42,9 +42,7 @@ export function renderSettings(): void {
         <span class="row-ctl"><select id="backup-model" class="sel" aria-label="备用模型"></select></span>
       </div>
     </div>
-    <p id="main-status" class="settings-status" role="status" aria-live="polite"></p>
-    <p id="fast-status" class="settings-status" role="status" aria-live="polite"></p>
-    <p id="backup-status" class="settings-status" role="status" aria-live="polite"></p>
+    <p id="backup-status" class="settings-status settings-sr-only" role="status" aria-live="polite"></p>
     <p id="connection-draft-note" class="settings-note" hidden>连接有未保存的修改。<button id="connection-draft-return" type="button" class="btn btn-quiet">返回继续填写</button></p>
     <p class="settings-note backup-note">备用模型接手时，会话会发送给它的服务商。</p>
     <div class="surface rows speed-settings">
@@ -111,7 +109,6 @@ export function renderSettings(): void {
         </div>
       </div>
     </div>
-    <p id="voice-status" class="settings-status" role="status" aria-live="polite"></p>
     <p id="persona-status" class="settings-status" role="status" aria-live="polite"></p>
   </section>
   <section class="sx" aria-labelledby="speech-title">
@@ -130,16 +127,17 @@ export function renderSettings(): void {
       </div>
       ${toggleRow("ptt-speak", "念出按住说话的结果", '念回答的第一句和「留给你的」。要用 MiniMax 订阅密钥（sk-cp- 开头）。<span id="ptt-speak-state"></span>')}
     </div>
-    <p id="speech-status" class="settings-status" role="status" aria-live="polite"></p>
+    <p id="speech-status" class="settings-status settings-sr-only" role="status" aria-live="polite"></p>
   </section>
     </div>
     <div class="settings-panel" data-settings-panel="appearance" hidden>
-  <section class="sx" aria-labelledby="appearance-title"><div class="sx-head"><h2 id="appearance-title">光球</h2></div><div class="surface rows">
+  <section class="sx" aria-labelledby="reading-appearance-title"><div class="sx-head"><h2 id="reading-appearance-title">阅读与界面</h2></div><div id="settings-reading-inline"></div></section>
+  <section class="sx" aria-labelledby="appearance-title"><div class="sx-head"><h2 id="appearance-title">光球</h2><p class="sx-sub">侧栏首屏和语音里的光球。点一下就换。</p></div><div class="surface rows">
       <div class="row stack">
-        <span class="row-main"><span id="orb-title" class="row-title">光球</span><span class="row-desc">侧栏首屏和语音里的光球。点一下就换。</span></span>
+        <span class="row-main"><span id="orb-title" class="row-title">样式</span><span class="row-desc">选择后立即生效。</span></span>
         <div id="orb-list" class="radio-rows" role="radiogroup" aria-labelledby="orb-title"></div>
       </div>
-</div><p id="orb-status" class="settings-status" role="status" aria-live="polite"></p></section>
+</div></section>
     </div>
     <div class="settings-panel" data-settings-panel="web" hidden>
   <section class="sx" aria-labelledby="selection-title">
@@ -150,7 +148,6 @@ export function renderSettings(): void {
       ${toggleRow("nudge", "主动建议", "可以帮忙时，在页面右下角显示建议。")}
     </div>
     <details class="settings-detail"><summary>主动建议会读取什么？</summary><p>如果助手能帮上忙，就在页面右下角显示一张小卡。点小卡，侧栏就开始做。每次判断会把当前页面和最近页面的摘录发给快速模型，没设快速模型时发给主模型。同一个页面只判断一次。</p></details>
-    <p id="selection-status" class="settings-status" role="status" aria-live="polite"></p>
   </section>
   <section class="sx" aria-labelledby="translation-title">
     <div class="sx-head"><h2 id="translation-title">翻译</h2><p class="sx-sub">在网页上按 ⌥T 整页翻译，再按一次还原。</p></div>
@@ -178,14 +175,12 @@ export function renderSettings(): void {
     <div class="surface rows">
       ${toggleRow("open-threads", "新会话里显示没做完的事", "最多显示 3 张卡：中断的任务、归你的页面、没答完的追问。卡片来自这个浏览器里的记录。点 ×，这张卡 7 天内不再显示。")}
     </div>
-    <p id="open-threads-status" class="settings-status" role="status" aria-live="polite"></p>
   </section>
   <section class="sx" aria-labelledby="cues-title">
     <div class="sx-head"><h2 id="cues-title">提示音</h2></div>
     <div class="surface rows">
       ${toggleRow("attention-cues", "任务状态提示音", "你没在看开着侧栏的窗口时，任务做完响一声；要你确认或动手时响另一声。")}
     </div>
-    <p id="cues-status" class="settings-status" role="status" aria-live="polite"></p>
   </section>
     </div>
     <div class="settings-panel" data-settings-panel="labs" hidden>
@@ -198,7 +193,7 @@ export function renderSettings(): void {
       ${toggleRow("voice-diagnostics", "语音诊断", "排查语音问题时打开。打开后，输入框“+”菜单里会多一项“语音诊断”。")}
     </div>
     <details class="settings-detail"><summary>这些界面可以访问什么？</summary><p>界面在侧栏的沙箱里运行，不能联网，碰不到你的登录。地图底图来自 Esri，配图来自维基百科，由侧栏代取，这两家能看到地图位置和配图的搜索词。小程序需要时能读当前视频的字幕，也能在你点击时让视频跳转，其他网页内容都碰不到。只有你点界面里的按钮时，才会把内容发给助手或打开网页。你改过的东西重开侧栏还在。做界面比写文字慢几秒。</p></details>
-    <p id="labs-status" class="settings-status" role="status" aria-live="polite"></p>
+    <p id="labs-status" class="settings-status settings-sr-only" role="status" aria-live="polite"></p>
   </section>
     </div>
     <div class="settings-panel" data-settings-panel="data" hidden>
@@ -208,7 +203,6 @@ export function renderSettings(): void {
       ${toggleRow("browse-habits", "从我的浏览里学习习惯", '<span id="browse-state"></span>')}
     </div>
     <details class="settings-detail"><summary>记录哪些内容，怎样删除？</summary><p><strong>本机记什么：</strong>网页标题、网址、点击内容、搜索词和填写内容。会尝试排除密码、卡号和验证码字段，但不能保证识别所有敏感内容；助手替你做事时的操作不记。</p><p><strong>什么时候发：</strong>累计至少 ${BROWSE_INDUCE_AFTER_STEPS} 步、距离上次归纳至少 ${BROWSE_INDUCE_EVERY_MS / 60_000} 分钟时，记录可能发给快速模型；没有快速模型时发给主模型，可能产生费用。同一件事出现在 2 天里时，再问你要不要记住。</p><p><strong>暂停和删除：</strong>暂停保留已有记录；已发出的请求可能仍返回。侧栏「记忆 → 看到的操作」可查看最近 50 步并清除记录；清除不会删除另存的记忆。「主动建议」是网页体验里的独立开关，也可能发送页面摘录。</p></details>
-    <p id="habits-status" class="settings-status" role="status" aria-live="polite"></p>
   </section>
   <section class="sx" aria-labelledby="memory-backup-title">
     <div class="sx-head"><h2 id="memory-backup-title">记忆备份</h2></div>
@@ -217,7 +211,7 @@ export function renderSettings(): void {
         <span class="row-main"><span class="row-title">从备份恢复记忆</span><span id="memory-backup-desc" class="row-desc">卸载扩展会删掉记忆，所以记忆每次变化都会自动另存到下载文件夹的 By-Your-Side 里，不上传。重装后在这里选那份文件。</span></span>
         <span class="row-ctl inline">
           <button id="memory-backup-pick" type="button" class="btn">选择文件</button>
-          <button id="memory-backup-confirm" type="button" class="btn" hidden>覆盖并恢复</button>
+          <button id="memory-backup-confirm" type="button" class="btn btn-danger" hidden>覆盖并恢复</button>
           <input id="memory-backup-file" type="file" accept=".json,application/json" hidden />
         </span>
       </div>
@@ -231,11 +225,11 @@ export function renderSettings(): void {
         <span class="row-main"><span class="row-title">任务步骤与语音识别记录</span><span class="row-desc">只存在这个浏览器里，不上传。导出前，我们去掉能识别出的密码和密钥。不存录音。任务保留 ${TRACE_MAX_AGE_DAYS} 天，语音保留 ${VOICE_CAPTURE_MAX_AGE_DAYS} 天。排查问题时导出给开发者。</span></span>
         <span class="row-ctl inline">
           <button id="trace-export" type="button" class="btn">导出</button>
-          <button id="trace-clear" type="button" class="btn btn-quiet">清空</button>
+          <button id="trace-clear" type="button" class="btn btn-danger">清空</button>
         </span>
       </div>
     </div>
-    <p id="trace-status" class="settings-status" role="status" aria-live="polite"></p>
+    <p id="trace-status" class="settings-status settings-sr-only" role="status" aria-live="polite"></p>
   </section>
     </div>
   </div>
@@ -254,7 +248,7 @@ export function renderSettings(): void {
           <span class="d-cred-acts">
             <button id="oauth-login" type="button" class="btn"></button>
             <button id="oauth-cancel" type="button" class="btn btn-quiet" hidden>取消登录</button>
-            <button id="oauth-logout" type="button" class="btn btn-quiet" hidden>退出登录</button>
+            <button id="oauth-logout" type="button" class="btn btn-danger" hidden>退出登录</button>
           </span>
         </div>
         <div id="oauth-flow" class="oauth-flow" hidden></div>
@@ -264,7 +258,7 @@ export function renderSettings(): void {
         <span class="d-cred-text">已存密钥<span id="key-tail" class="d-mono"></span></span>
         <span class="d-cred-acts">
           <button id="key-change" type="button" class="btn btn-quiet">更换</button>
-          <button id="key-delete" type="button" class="btn btn-quiet">删除</button>
+          <button id="key-delete" type="button" class="btn btn-danger">删除</button>
         </span>
       </div>
       <label id="key-row" class="d-field">
@@ -289,7 +283,7 @@ export function renderSettings(): void {
       <div class="d-actions">
         <button id="model-test" type="button" class="btn btn-quiet">测试连接</button>
         <button id="codex-refresh" type="button" class="btn btn-quiet" hidden>刷新模型列表</button>
-        <button id="connection-remove" type="button" class="btn btn-quiet" hidden>移除连接</button>
+        <button id="connection-remove" type="button" class="btn btn-danger" hidden>移除连接</button>
         <button id="model-fast" type="button" class="btn btn-quiet">选择模型</button>
         <span class="grow"></span>
         <button id="model-save" type="button" class="btn btn-primary">验证并保存</button>

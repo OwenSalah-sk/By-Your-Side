@@ -2363,6 +2363,15 @@ details.run-steps.done .chip.error { background: transparent; }
 .reading-settings-retry[hidden] { display: none; }
 .reading-settings-status { margin: 0 0 0 auto; color: var(--err); }
 .reading-settings-status:empty { display: none; }
+.reading-settings-inline { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--hair); border-radius: var(--r); background: var(--content-bg); box-shadow: var(--sh-1); }
+.reading-settings-inline .reading-settings-head[hidden] { display: none; }
+.reading-settings-inline .reading-specimen { flex: none; max-height: 180px; margin: var(--s-3) var(--s-3) 0; }
+.reading-settings-inline .appearance-body { flex: none; overflow: visible; }
+.reading-settings-inline .reading-settings-foot { border-top: 1px solid var(--hair); }
+@media (max-width: 560px) {
+  .reading-settings-inline .appearance-fonts { grid-template-columns: repeat(2, 1fr); }
+  .reading-settings-inline .appearance-row { grid-template-columns: 1fr; }
+}
 @media (prefers-reduced-motion: reduce) {
   .reading-settings-panel[open] { animation-name: fadeOnlyIn; }
   .appearance-seg > i { transition: none; }
@@ -2864,7 +2873,13 @@ details.run-steps.done .run-body > details.thinking.narration > pre { color: var
 .msg.assistant .answer-source:hover .answer-source-host-text { display: none; }
 .msg.assistant .answer-source:hover .answer-source-host::after { content: attr(data-hover); font-size: var(--fs-micro); color: var(--text-tertiary); }
 .msg.assistant .answer-source:focus-visible, .msg.assistant .answer-sources > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--s-1); }
-.source-toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 50; padding: 6px 12px; border-radius: 999px; background: var(--text-primary); color: var(--content-subtle); font-size: var(--fs-meta); box-shadow: 0 4px 14px rgba(0,0,0,.12); pointer-events: none; }
+.source-toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 50; padding: 6px 12px; border-radius: 999px; background: var(--text-primary); color: var(--content-subtle); font-size: var(--fs-meta); box-shadow: 0 4px 14px rgba(0,0,0,.12); pointer-events: none; opacity: 1; transition: opacity var(--d-micro) var(--e-enter), transform var(--d-micro) var(--e-enter); }
+.source-toast.is-leaving { opacity: 0; transform: translate(-50%, var(--s-1)); }
+@starting-style { .source-toast { opacity: 0; transform: translate(-50%, var(--s-1)); } }
+@media (prefers-reduced-motion: reduce) {
+  .source-toast { transition: opacity var(--d-micro) var(--e-enter); }
+  .source-toast.is-leaving { transform: translateX(-50%); }
+}
 
 details.run-steps .run-icon { display: none; }
 details.run-steps summary { gap: 6px; font-size: var(--fs-ui); }

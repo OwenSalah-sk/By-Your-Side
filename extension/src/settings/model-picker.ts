@@ -40,7 +40,9 @@ export function mountModelPicker(select: HTMLSelectElement, decorate: (value: st
     pop.style.width = `${width}px`;
     pop.style.maxHeight = `${height}px`;
     pop.style.left = `${Math.max(12, Math.min(rect.right - width, innerWidth - width - 12))}px`;
-    pop.style.top = `${rect.bottom + height + 6 <= innerHeight ? rect.bottom + 6 : Math.max(12, rect.top - height - 6)}px`;
+    const below = rect.bottom + height + 6 <= innerHeight;
+    pop.style.top = `${below ? rect.bottom + 6 : Math.max(12, rect.top - height - 6)}px`;
+    pop.style.transformOrigin = below ? 'top right' : 'bottom right';
   };
   const markActive = () => options.forEach((option, index) => {
     option.tabIndex = index === active ? 0 : -1;

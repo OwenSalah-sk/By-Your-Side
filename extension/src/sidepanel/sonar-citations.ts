@@ -1,4 +1,5 @@
 import { isPageElementSource, isPageDocumentIdentity, type PageElementSource } from '../../../shared/protocol.js';
+import { D_MICRO } from '../shared/motion-tokens.js';
 import { uiEvent } from './ui-trace.js';
 
 const PEEK_DELAY_MS = 120;
@@ -47,7 +48,10 @@ export function toast(text: string): void {
   note.setAttribute("role", "status");
   note.textContent = text;
   document.body.append(note);
-  setTimeout(() => note.remove(), 2400);
+  setTimeout(() => {
+    note.classList.add("is-leaving");
+    setTimeout(() => note.remove(), D_MICRO);
+  }, 2400);
 }
 
 export function noteFailure(from: Element, text: string): void {

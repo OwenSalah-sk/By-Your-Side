@@ -30,6 +30,9 @@ import { syncColorScheme, syncColorTone } from "../shared/color-tone.js";
 import { renderSettings } from "./view.js";
 import { mountSettingsNavigation } from "./navigation.js";
 import { mountModelPicker } from "./model-picker.js";
+import { notifySettings } from "./feedback.js";
+import { confirmSettingsAction } from "./confirm.js";
+import { mountReadingSettings } from "../sidepanel/reading-settings.js";
 import { CONNECTION_PREFIX, modelConfig, optionConfig, readConnectionChecks, readConnections, rememberConnections, reusableCustomApiKey, saveConnection, saveModelRole, updateConnectionCheck, withModelSettings, type ConnectionCheck } from "./connections.js";
 import { groupEntries, matchEntry, type Entry } from "./providers.js";
 import { providerIcon } from "../shared/provider-icon.js";
@@ -55,6 +58,7 @@ const entries = groupEntries(choices);
 const svg = (node: Parameters<typeof icon>[0], size = 14) => icon(node, { width: size, height: size, "stroke-width": 1.75, "aria-hidden": "true" });
 
 renderSettings();
+mountReadingSettings({ app: document.getElementById("settings-reading-inline")!, inline: true });
 void mountDictationSettings();
 void mountReadingVoice();
 
@@ -128,15 +132,14 @@ const more = $<HTMLDetailsElement>("provider-more");
 
 const mainSelect = $<HTMLSelectElement>("main-model");
 
-const mainStatus = $("main-status");
 
 const voiceInput = $<HTMLInputElement>("voice-key");
 
 const voiceClear = $<HTMLButtonElement>("voice-clear");
 
-const voiceStatus = $("voice-status");
-
 const speechStatus = $("speech-status");
+
+
 
 const speechInput = $<HTMLInputElement>("speech-key");
 
@@ -150,13 +153,13 @@ let fastConfig: InprocModelConfig | null = null;
 
 const fastSelect = $<HTMLSelectElement>("fast-model");
 
-const fastStatus = $("fast-status");
 
 let backupConfig: InprocModelConfig | null = null;
 
 const backupSelect = $<HTMLSelectElement>("backup-model");
 
 const backupStatus = $("backup-status");
+
 
 let credentials: StoredCredentials = {};
 
@@ -173,6 +176,7 @@ const connectionDrafts = new Map<string, ConnectionDraft>();
 let formDirty = false;
 type ConnectionFormPhase = "idle" | "testing" | "saving";
 let formPhase: ConnectionFormPhase = "idle";
+let justSaved = false;
 
 function rememberConnectionDraft(): void {
   if (!selected || !formDirty) return;
@@ -181,6 +185,8 @@ function rememberConnectionDraft(): void {
 
 function markConnectionDraft(): void {
   formDirty = true;
+  justSaved = false;
+  renderSaveLabel();
   rememberConnectionDraft();
 }
 
@@ -356,6 +362,7 @@ function closeForm(restoreFocus = true): void {
   const returnTo = openKey;
   rememberConnectionDraft();
   cancelProbe();
+  justSaved = false;
   login?.abort();
   login = null;
   keyInput.value = "";
@@ -448,7 +455,8 @@ function select(choice: ProviderChoice): void {
   changingKey = pending?.changingKey ?? false;
   formDirty = !!pending;
   form.hidden = false;
-  saveButton.textContent = savedConnections.has(choice.id) ? "验证并更新" : "验证并保存";
+  justSaved = false;
+  renderSaveLabel();
   connectionHeading.textContent = labelOf(choice.id);
   connectionDialog.append(form);
   if (!connectionDialog.open) connectionDialog.showModal();
@@ -601,6 +609,7 @@ function openModelList(): void {
   const box = modelInput.getBoundingClientRect();
   const below = innerHeight - box.bottom - 12;
   Object.assign(modelOptions.style, { left: `${box.left}px`, width: `${box.width}px`, maxHeight: `${Math.min(280, Math.max(below, 160))}px`, top: below >= 160 ? `${box.bottom + 4}px` : "auto", bottom: below >= 160 ? "auto" : `${innerHeight - box.top + 4}px` });
+  modelOptions.style.transformOrigin = below >= 160 ? "top left" : "bottom left";
   modelOptions.showPopover();
   modelInput.setAttribute("aria-expanded", "true");
   modelOptions.querySelector(".is-cur")?.scrollIntoView({ block: "nearest" });
@@ -697,10 +706,24 @@ const probeTimeoutLead = (): string => `${PROBE_TIMEOUT_MS / 1000} 秒内没有�
 const TEST_TIMEOUT_REASON = (): string => `${probeTimeoutLead()}。服务商可能正忙。再试一次，或换一个模型。`;
 const SAVE_TIMEOUT_REASON = (): string => `${probeTimeoutLead()}，密钥没有保存。原连接和输入都保留，可能是网络或服务繁忙，稍后重试。`;
 
+function renderSaveLabel(): void {
+  saveButton.textContent = formPhase === "testing" ? "正在验证…" : formPhase === "saving" ? "正在保存…" : justSaved ? "已保存" : selected && savedConnections.has(selected.id) ? "验证并更新" : "验证并保存";
+}
+
 function setFormPhase(phase: ConnectionFormPhase): void {
   formPhase = phase;
   const busy = phase !== "idle";
-  connectionClose.disabled = phase === "saving";
+  const testing = phase === "testing";
+  const saving = phase === "saving";
+  connectionClose.disabled = saving;
+  renderSaveLabel();
+  testButton.textContent = testing ? "正在测试…" : "测试连接";
+  saveButton.dataset.busy = String(busy);
+  testButton.dataset.busy = String(testing);
+  if (busy) saveButton.setAttribute("aria-busy", "true");
+  else saveButton.removeAttribute("aria-busy");
+  if (testing) testButton.setAttribute("aria-busy", "true");
+  else testButton.removeAttribute("aria-busy");
   if (busy) closeModelList();
   for (const input of [baseUrlInput, keyInput, modelInput]) input.disabled = busy;
   for (const button of [saveButton, fastButton, testButton, keyRetry, $<HTMLButtonElement>("model-toggle"), $<HTMLButtonElement>("key-change"), $<HTMLButtonElement>("key-delete"), $<HTMLButtonElement>("connection-remove"), oauthLogin, oauthLogout]) button.disabled = busy;
@@ -738,6 +761,7 @@ function rejectsConfig(raw: string): boolean {
 }
 
 async function runProbe(): Promise<ProbeOk | ProbeFail> {
+  justSaved = false;
   const value = draft();
 
   if (!value.ok) return { ok: false, local: value.error };
@@ -867,6 +891,7 @@ async function finishSave(result: ProbeOk | ProbeFail): Promise<void> {
     return setStatus(modelStatus, "没有保存：连接可能已在别处变动。修改已保留，请重新打开并核对。", "err");
   }
   savedConnections.set(value.config.provider, value.config);
+  justSaved = true;
   connectionDrafts.delete(value.config.provider);
   formDirty = false;
   openedConnection = value.config;
@@ -878,10 +903,23 @@ async function finishSave(result: ProbeOk | ProbeFail): Promise<void> {
   renderCredentialState();
   hideKeyReason();
   renderConnectionDraftNotice();
-  setStatus(mainStatus, "");
 
   if (result.ok) setStatus(modelStatus, `已保存连接，本次测试通过。到模型页选择 ${value.config.modelId} 后使用。`, "ok");
   else setStatus(modelStatus, `已保存，但尚未验证：${result.reason ?? "服务商暂时不可用"}。请稍后重新测试。`, "err", result.raw);
+}
+
+async function confirmDisconnect(action: "退出登录" | "删除密钥" | "移除连接"): Promise<boolean> {
+  if (!selected) return false;
+  const id = selected.id;
+  const consequences: string[] = [];
+  if (config?.provider === id) consequences.push("主模型将清空，需要重新选择");
+  if (fastConfig?.provider === id) consequences.push("快速模型将改回主模型");
+  if (backupConfig?.provider === id) consequences.push("备用模型将关闭");
+  return confirmSettingsAction({
+    title: `${action}？`,
+    description: `${labelOf(id)} 的登录信息或密钥会从这个浏览器删除。${consequences.length ? `${consequences.join("；")}。` : "之后需要重新连接才能使用。"}`,
+    confirmLabel: action,
+  });
 }
 
 async function disconnectProvider(): Promise<boolean> {
@@ -1041,18 +1079,18 @@ async function logout(): Promise<void> {
 async function saveVoiceKey(): Promise<void> {
   const key = voiceInput.value.trim();
 
-  if (!key) return setStatus(voiceStatus, "填阶跃星辰密钥。", "err");
+  if (!key) return notifySettings("填阶跃星辰密钥。", "err");
   try { await chrome.storage.local.set({ [INPROC_VOICE_KEY]: key }); }
-  catch { return setStatus(voiceStatus, "没有保存，输入已保留。请重试。", "err"); }
+  catch { return notifySettings("语音密钥没有保存，输入已保留。请重试。", "err"); }
   voiceInput.value = "";
   await reload();
-  setStatus(voiceStatus, "密钥已保存，尚未验证。下次开启语音对话时生效。", "ok");
+  notifySettings("语音密钥已保存，尚未验证。下次开启语音对话时生效。");
 }
 
 async function clearVoiceKey(): Promise<void> {
   await chrome.storage.local.remove(INPROC_VOICE_KEY);
   await reload();
-  setStatus(voiceStatus, "已清除。", "");
+  notifySettings("语音密钥已清除。");
 }
 
 function modelOptionGroups(current: InprocModelConfig | null): Array<HTMLOptGroupElement | HTMLOptionElement> {
@@ -1083,20 +1121,20 @@ function modelOptionGroups(current: InprocModelConfig | null): Array<HTMLOptGrou
 async function saveSpeechKey(): Promise<void> {
   const key = speechInput.value.trim();
 
-  if (!key) return setStatus(speechStatus, "填 MiniMax 订阅密钥。", "err");
+  if (!key) return notifySettings("填 MiniMax 订阅密钥。", "err", speechStatus);
 
-  if (!isSubscriptionKey(key)) return setStatus(speechStatus, "只能用 Token Plan 订阅密钥（sk-cp- 开头）。按量计费的密钥不能用。", "err");
+  if (!isSubscriptionKey(key)) return notifySettings("只能用 Token Plan 订阅密钥（sk-cp- 开头）。按量计费的密钥不能用。", "err", speechStatus);
   try { await chrome.storage.local.set({ [PTT_SPEECH_KEY]: key }); }
-  catch { return setStatus(speechStatus, "没有保存，输入已保留。请重试。", "err"); }
+  catch { return notifySettings("朗读密钥没有保存，输入已保留。请重试。", "err", speechStatus); }
   speechInput.value = "";
   await reload();
-  setStatus(speechStatus, speakToggle.checked ? "密钥已保存，尚未验证。" : "密钥已保存；朗读已关闭。", "ok");
+  notifySettings(speakToggle.checked ? "朗读密钥已保存，尚未验证。" : "朗读密钥已保存；朗读已关闭。", "ok", speechStatus);
 }
 
 async function clearSpeechKey(): Promise<void> {
   await chrome.storage.local.remove(PTT_SPEECH_KEY);
   await reload();
-  setStatus(speechStatus, "已清除，做完不再念。", "");
+  notifySettings("朗读密钥已清除，做完不再念。", "ok", speechStatus);
 }
 
 function renderMainModel(): void {
@@ -1113,11 +1151,11 @@ function renderMainModel(): void {
     : none ? "还没有连接服务商。在服务商列表里选一家，登录或填好密钥后保存。" : "连接已添加，在这里选择主模型。";
 }
 
-async function saveSelection(save: () => Promise<void>, target: HTMLElement): Promise<void> {
+async function saveSelection(save: () => Promise<void>): Promise<void> {
   try { await save(); }
   catch (error) {
     await reload();
-    setStatus(target, `没有保存：${plainError(error, "请再试一次")}`, "err");
+    notifySettings(`没有保存：${plainError(error, "请再试一次")}`, "err");
   }
 }
 
@@ -1127,10 +1165,10 @@ async function saveMainModel(): Promise<void> {
   if (!next) return;
 
   await saveModelRole(INPROC_CONFIG_KEY, next);
-  setStatus(mainStatus, `已保存。之后的任务用 ${labelOf(next.provider)} · ${next.modelId}。`, "ok");
+  notifySettings(`已保存。之后的任务用 ${labelOf(next.provider)} · ${next.modelId}。`);
 }
 
-mainSelect.addEventListener("change", () => void saveSelection(saveMainModel, mainStatus));
+mainSelect.addEventListener("change", () => void saveSelection(saveMainModel));
 
 $("main-pick").addEventListener("click", () => {
   showPage("connections");
@@ -1150,8 +1188,7 @@ function renderFastModels(): void {
   fastSelect.value = fastConfig ? JSON.stringify(fastConfig) : "";
   const slow = fastConfig ? alwaysThinks(fastConfig) : alwaysThinks(config);
 
-  if (slow) setStatus(fastStatus, THINKS_NOTE);
-  else if (fastStatus.textContent === THINKS_NOTE) setStatus(fastStatus, "");
+  $("fast-desc").textContent = slow ? THINKS_NOTE : "解释与翻译";
 }
 
 async function saveFastModel(): Promise<void> {
@@ -1162,10 +1199,10 @@ async function saveFastModel(): Promise<void> {
   fastConfig = next;
   renderFastModels();
 
-  if (!alwaysThinks(next ?? config)) setStatus(fastStatus, next ? "已保存，下一次解释或翻译就用它。" : "已改回主模型。", "ok");
+  if (!alwaysThinks(next ?? config)) notifySettings(next ? "已保存，下一次解释或翻译就用它。" : "已改回主模型。");
 }
 
-fastSelect.addEventListener("change", () => void saveSelection(saveFastModel, fastStatus));
+fastSelect.addEventListener("change", () => void saveSelection(saveFastModel));
 
 function renderBackupModels(): void {
   backupSelect.replaceChildren(new Option("不用备用", ""), ...modelOptionGroups(backupConfig));
@@ -1179,10 +1216,10 @@ async function saveBackupModel(): Promise<void> {
   await saveModelRole(INPROC_BACKUP_CONFIG_KEY, next);
   backupConfig = next;
   renderBackupModels();
-  setStatus(backupStatus, next ? `已保存。如果主模型出错，就换成 ${labelOf(next.provider)} · ${next.modelId}。` : "已关闭。主模型出错时不换模型。", "ok");
+  notifySettings(next ? `已保存。如果主模型出错，就换成 ${labelOf(next.provider)} · ${next.modelId}。` : "已关闭。主模型出错时不换模型。", "ok", backupStatus);
 }
 
-backupSelect.addEventListener("change", () => void saveSelection(saveBackupModel, backupStatus));
+backupSelect.addEventListener("change", () => void saveSelection(saveBackupModel));
 
 const SPEED_MODELS: Record<string, readonly string[]> = {
   "kimi-coding": ["kimi-for-coding", "kimi-for-coding-highspeed", "k3"],
@@ -1260,7 +1297,7 @@ async function measureSpeeds(list: Array<{ config: InprocModelConfig; role: stri
   });
   box.replaceChildren(...rows.map((r) => r.row));
   const longest = () => Math.max(10, ...rows.map((r) => r.first ?? 0));
-  const redraw = () => rows.forEach((r) => { if (r.first != null) r.bar.style.setProperty("--w", `${(r.first / longest()) * 100}%`); });
+  const redraw = () => rows.forEach((r) => { if (r.first != null) r.bar.style.setProperty("--w-scale", String(r.first / longest())); });
 
   const byProvider = new Map<string, typeof rows>();
   for (const r of rows) byProvider.set(r.c.provider, [...byProvider.get(r.c.provider) ?? [], r]);
@@ -1467,8 +1504,7 @@ function renderVoiceModels(raw: unknown): void {
     pick.addEventListener("click", () => {
       void chrome.storage.local.set({ [INPROC_VOICE_MODEL_KEY]: option.model }).then(() => {
         renderVoiceModels(option.model);
-        setStatus(voiceStatus, "已保存，下次开启语音时生效。", "ok");
-      }, () => setStatus(voiceStatus, "没有保存，当前语音模型没有改变。请重试。", "err"));
+      }, () => notifySettings("语音模型没有保存，当前选择没有改变。请重试。", "err"));
     });
     row.append(pick);
 
@@ -1499,11 +1535,11 @@ function renderTimbres(current: string): void {
       savedTimbre = voice.id;
       renderTimbres(voice.id);
       void chrome.storage.local.set({ [STEP_VOICE_STORAGE_KEY]: voice.id }).then(
-        () => setStatus(voiceStatus, "已切换音色，下次语音对话生效。", "ok"),
+        () => undefined,
         (error) => {
           savedTimbre = previous;
           renderTimbres(previous);
-          setStatus(voiceStatus, `没有保存：${plainError(error, "请再试一次")}`, "err");
+          notifySettings(`音色没有保存：${plainError(error, "请再试一次")}`, "err");
         },
       );
     });
@@ -1523,7 +1559,6 @@ function renderTimbres(current: string): void {
 }
 
 const orbList = $("orb-list");
-const orbStatus = $("orb-status");
 
 function renderOrbStyles(current: OrbStyle): void {
   orbList.replaceChildren(...ORB_STYLES.map((style) => {
@@ -1536,11 +1571,11 @@ function renderOrbStyles(current: OrbStyle): void {
       savedOrbStyle = style.id;
       renderOrbStyles(style.id);
       void chrome.storage.local.set({ [ORB_STYLE_STORAGE_KEY]: style.id }).then(
-        () => setStatus(orbStatus, "已切换光球样式。", "ok"),
+        () => notifySettings("光球样式已切换。"),
         (error) => {
           savedOrbStyle = previous;
           renderOrbStyles(previous);
-          setStatus(orbStatus, `没有保存：${plainError(error, "请再试一次")}`, "err");
+          notifySettings(`光球样式没有保存：${plainError(error, "请再试一次")}`, "err");
         },
       );
     });
@@ -1714,26 +1749,28 @@ $("translation-style-save").addEventListener("click", () => {
   void translationDraft.save({ id: "custom", text });
 });
 
-function bindToggle(input: HTMLInputElement, key: string, status: HTMLElement, said: (on: boolean) => string): void {
+function bindToggle(input: HTMLInputElement, key: string, onSaved?: (on: boolean) => void): void {
   input.addEventListener("change", () => {
     const enabled = input.checked;
-
-    (key === BROWSE_ON_KEY ? writeBrowseSetting(enabled) : chrome.storage.local.set({ [key]: enabled })).then(
-      () => setStatus(status, said(enabled), "ok"),
+    const title = input.closest(".row")?.querySelector(".row-title")?.textContent ?? "设置";
+    input.disabled = true;
+    input.setAttribute("aria-busy", "true");
+    void (key === BROWSE_ON_KEY ? writeBrowseSetting(enabled) : chrome.storage.local.set({ [key]: enabled })).then(
+      () => onSaved?.(enabled),
       (error) => {
         input.checked = !enabled;
-        setStatus(status, `没有保存：${plainError(error, "请再试一次")}`, "err");
+        notifySettings(`「${title}」没有保存：${plainError(error, "请再试一次")}`, "err");
       },
-    );
+    ).finally(() => {
+      input.disabled = false;
+      input.removeAttribute("aria-busy");
+    });
   });
 }
 
 const selectionBar = $<HTMLInputElement>("selection-bar");
 
-const selectionStatus = $("selection-status");
-
 const readingAloud = $<HTMLInputElement>("reading-aloud");
-
 
 const nudgeToggle = $<HTMLInputElement>("nudge");
 
@@ -1741,9 +1778,8 @@ const openThreads = $<HTMLInputElement>("open-threads");
 
 const attentionCues = $<HTMLInputElement>("attention-cues");
 
-bindToggle(selectionBar, SELECTION_BAR_KEY, selectionStatus, (on) => (on ? "已开启。" : "已关闭。"));
-
-bindToggle(readingAloud, READING_ALOUD_KEY, selectionStatus, (on) => (on ? "已开启，划词工具条和回答卡会显示朗读。" : "已关闭，划词工具条和回答卡不再显示朗读。"));
+bindToggle(selectionBar, SELECTION_BAR_KEY);
+bindToggle(readingAloud, READING_ALOUD_KEY);
 
 void chrome.commands.getAll().then((commands) => {
   const shortcut = commands.find((c) => c.name === "ask-selection")?.shortcut;
@@ -1751,49 +1787,57 @@ void chrome.commands.getAll().then((commands) => {
     : "关掉后右键「问 By Your Side」仍然可用。快捷键还没有设置，可以在 chrome://extensions/shortcuts 里给「问选中的文字」设一个。";
 });
 
+bindToggle(nudgeToggle, NUDGE_KEY);
+bindToggle($<HTMLInputElement>("browse-habits"), BROWSE_ON_KEY, renderBrowseState);
+bindToggle($<HTMLInputElement>("edge-entry"), EDGE_ENTRY_KEY);
 
-bindToggle(nudgeToggle, NUDGE_KEY, selectionStatus, (on) => (on ? "主动建议已开启。" : "主动建议已关闭。"));
-
-bindToggle($<HTMLInputElement>("browse-habits"), BROWSE_ON_KEY, $("habits-status"), (on) => {
-  renderBrowseState(on);
-  return on ? "已开启。" : "已暂停，已记的操作保留。";
-});
-bindToggle($<HTMLInputElement>("edge-entry"), EDGE_ENTRY_KEY, $("translation-status"), (on) => (on ? "已打开，网页右边缘会停着翻译入口。" : "已关闭，⌥T 和侧栏按钮照常可用。"));
 $<HTMLInputElement>("connector").addEventListener("change", event => {
   const input = event.currentTarget as HTMLInputElement;
   const enabled = input.checked;
   const status = $("labs-status");
-  const granted = enabled ? chrome.permissions.request({ permissions: ["nativeMessaging"] }) : Promise.resolve(true);
-
-  void granted.then(async ok => {
-    if (!ok) { input.checked = false; setStatus(status, "没有打开：需要允许 By Your Side 和电脑上的程序通信。", "err");
-
- return; }
-    await chrome.storage.local.set({ [CONNECTOR_ENABLED_KEY]: enabled });
-
-    if (!enabled) { setStatus(status, "已关闭，它们不能再派任务。", "ok");
-
- return; }
-    const reply = await chrome.runtime.sendMessage({ type: CONNECTOR_ENABLE_MESSAGE }) as ConnectorEnableReply | undefined;
-
-    if (reply?.state === "restarting") setStatus(status, "正在重启 By Your Side 以连上，侧栏会关一下，对话都在。", "ok");
-    else if (reply?.state === "busy") setStatus(status, "已打开。当前任务做完后，关掉再打开这个开关就能连上。", "ok");
-    else setStatus(status, "已打开，Claude Code、Codex 现在可以派任务了。", "ok");
-  }, error => { input.checked = !enabled; setStatus(status, `没有保存：${plainError(error, "请再试一次")}`, "err"); });
+  input.disabled = true;
+  input.setAttribute("aria-busy", "true");
+  void (async () => {
+    try {
+      const granted = enabled ? await chrome.permissions.request({ permissions: ["nativeMessaging"] }) : true;
+      if (!granted) {
+        input.checked = false;
+        notifySettings("没有打开：需要允许 By Your Side 和电脑上的程序通信。", "err", status);
+        return;
+      }
+      await chrome.storage.local.set({ [CONNECTOR_ENABLED_KEY]: enabled });
+      if (!enabled) {
+        notifySettings("已关闭，它们不能再派任务。", "ok", status);
+        return;
+      }
+      const reply = await chrome.runtime.sendMessage({ type: CONNECTOR_ENABLE_MESSAGE }) as ConnectorEnableReply | undefined;
+      if (reply?.state === "restarting") notifySettings("正在重启 By Your Side 以连上，侧栏会关一下，对话都在。", "ok", status);
+      else if (reply?.state === "busy") notifySettings("已打开。当前任务做完后，关掉再打开这个开关就能连上。", "ok", status);
+      else notifySettings("已打开，Claude Code、Codex 现在可以派任务了。", "ok", status);
+    } catch (error) {
+      input.checked = !enabled;
+      await chrome.storage.local.set({ [CONNECTOR_ENABLED_KEY]: !enabled }).catch(() => undefined);
+      notifySettings(`连接程序设置没有保存：${plainError(error, "请再试一次")}`, "err", status);
+    } finally {
+      input.disabled = false;
+      input.removeAttribute("aria-busy");
+    }
+  })();
 });
-bindToggle($<HTMLInputElement>("mini-apps"), MINI_APPS_KEY, $("labs-status"), (on) => (on ? "已打开，下一个问题起生效。" : "已关闭，已有的小程序不再显示。"));
-bindToggle($<HTMLInputElement>("voice-diagnostics"), VOICE_DIAGNOSTICS_KEY, $("labs-status"), (on) => (on ? "已打开，输入框“+”菜单里多了“语音诊断”。" : "已关闭。"));
-bindToggle($<HTMLInputElement>('continuous-delegation'), CONTINUATION_KEY, $('labs-status'), on => on ? '已打开，可在原页面限时关注结果。' : '已关闭，自动关注和续做将中止，原任务记录保留。');
 
-bindToggle(openThreads, OPEN_THREADS_KEY, $("open-threads-status"), (on) => (on ? "已开启，下次打开新对话时出现。" : "已关闭。"));
-
-bindToggle(attentionCues, ATTENTION_CUES_KEY, $("cues-status"), (on) => (on ? "已开启。" : "已关闭。"));
+bindToggle($<HTMLInputElement>("mini-apps"), MINI_APPS_KEY);
+bindToggle($<HTMLInputElement>("voice-diagnostics"), VOICE_DIAGNOSTICS_KEY);
+bindToggle($<HTMLInputElement>('continuous-delegation'), CONTINUATION_KEY);
+bindToggle(openThreads, OPEN_THREADS_KEY);
+bindToggle(attentionCues, ATTENTION_CUES_KEY);
 
 oauthLogin.addEventListener("click", () => void startLogin());
 
 oauthCancel.addEventListener("click", () => login?.abort());
 
-oauthLogout.addEventListener("click", () => void logout());
+oauthLogout.addEventListener("click", () => void (async () => {
+  if (await confirmDisconnect("退出登录")) await logout();
+})());
 
 $("key-change").addEventListener("click", () => {
   changingKey = true;
@@ -1801,8 +1845,12 @@ $("key-change").addEventListener("click", () => {
   keyInput.focus();
 });
 
-$("key-delete").addEventListener("click", () => void deleteKey());
-$("connection-remove").addEventListener("click", () => void deleteKey());
+$("key-delete").addEventListener("click", () => void (async () => {
+  if (await confirmDisconnect("删除密钥")) await deleteKey();
+})());
+$("connection-remove").addEventListener("click", () => void (async () => {
+  if (await confirmDisconnect("移除连接")) await deleteKey();
+})());
 
 baseUrlInput.addEventListener("input", markConnectionDraft);
 keyInput.addEventListener("input", () => { markConnectionDraft(); hideKeyReason(); });
@@ -1825,10 +1873,7 @@ speechInput.addEventListener("keydown", (event) => { if (event.key === "Enter") 
 
 speechClear.addEventListener("click", () => void clearSpeechKey());
 
-bindToggle(speakToggle, PTT_SPEAK_RESULT, speechStatus, (on) => {
-  renderSpeechState(on);
-  return on ? speechKeyConfigured ? "已开启，密钥尚未验证。" : "已开启，但缺少 MiniMax 订阅密钥。" : "朗读已关闭。";
-});
+bindToggle(speakToggle, PTT_SPEAK_RESULT, renderSpeechState);
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && Object.keys(changes).some((k) => k === CODEX_CATALOG_KEY || k === CUSTOM_CATALOG_KEY || k === INPROC_CONFIG_KEY || k === INPROC_FAST_CONFIG_KEY || k === INPROC_BACKUP_CONFIG_KEY || k === INPROC_VOICE_KEY || k === INPROC_VOICE_MODEL_KEY || k === PTT_SPEECH_KEY || k === PTT_SPEAK_RESULT || k === STEP_VOICE_STORAGE_KEY || k === VOICE_PERSONA_STORAGE_KEY || k === SELECTION_BAR_KEY || k === READING_ALOUD_KEY || k === NUDGE_KEY || k === OPEN_THREADS_KEY || k === ATTENTION_CUES_KEY || k === ORB_STYLE_STORAGE_KEY || k === BROWSE_ON_KEY || k === MINI_APPS_KEY || k === TRANSLATION_STYLE_KEY || k === EDGE_ENTRY_KEY || k.startsWith(CONNECTION_PREFIX) || k.startsWith(INPROC_CREDENTIAL_PREFIX))) void reload();
@@ -1862,7 +1907,7 @@ form.remove();
 await reload();
 void refreshCodexCatalog();
 
-const traceStatus = document.getElementById("trace-status")!;
+const traceStatus = $("trace-status");
 
 const download = (text: string, name: string) => {
   const link = document.createElement("a");
@@ -1877,8 +1922,7 @@ document.getElementById("trace-export")!.addEventListener("click", async () => {
     const exported = await exportDiagnostics();
 
     if (!exported.traceLines && !exported.voiceLines) {
-      traceStatus.textContent = "还没有记录。";
-
+      notifySettings("还没有诊断记录。", "ok", traceStatus);
       return;
     }
 
@@ -1887,18 +1931,24 @@ document.getElementById("trace-export")!.addEventListener("click", async () => {
     if (exported.traceLines) download(exported.traces, `by-your-side-traces-${stamp}.jsonl`);
 
     if (exported.voiceLines) download(exported.voice, `by-your-side-voice-${stamp}.jsonl`);
-    traceStatus.textContent = `已导出 ${exported.sessions} 个会话、${exported.traceLines} 条任务记录，${exported.voiceLines} 条语音记录。`;
+    notifySettings(`已导出 ${exported.sessions} 个会话、${exported.traceLines} 条任务记录，${exported.voiceLines} 条语音记录。`, "ok", traceStatus);
   } catch (error) {
-    traceStatus.textContent = `导出失败：${plainError(error, "请再试一次")}`;
+    notifySettings(`导出失败：${plainError(error, "请再试一次")}`, "err", traceStatus);
   }
 });
 
 document.getElementById("trace-clear")!.addEventListener("click", async () => {
+  const confirmed = await confirmSettingsAction({
+    title: "清空诊断记录？",
+    description: "任务步骤与语音识别记录将从这个浏览器永久删除，无法恢复。记忆和对话不受影响。",
+    confirmLabel: "永久清空",
+  });
+  if (!confirmed) return;
   try {
     await clearDiagnostics();
-    traceStatus.textContent = "已清空。";
+    notifySettings("诊断记录已清空。", "ok", traceStatus);
   } catch (error) {
-    traceStatus.textContent = `清空失败：${plainError(error, "请再试一次")}`;
+    notifySettings(`清空失败：${plainError(error, "请再试一次")}`, "err", traceStatus);
   }
 });
 

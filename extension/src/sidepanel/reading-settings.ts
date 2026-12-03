@@ -365,12 +365,13 @@ function errorMessage(error: unknown): string {
 }
 
 interface ReadingSettingsHost {
-  trigger: HTMLButtonElement;
+  trigger?: HTMLButtonElement;
   returnFocus?: HTMLElement;
   app: HTMLElement;
   styleRoot?: HTMLElement | null;
   port?: ReadingSettingsPort;
   doc?: Document;
+  inline?: boolean;
 }
 
 interface ReadingSettingsHandle {
@@ -386,11 +387,13 @@ export function mountReadingSettings(host: ReadingSettingsHost): ReadingSettings
   const button = host.trigger;
   const syncs: Array<(prefs: ReadingPrefs) => void> = [];
 
-  button.title = "外观";
-  button.setAttribute("aria-label", "外观");
-  button.setAttribute("aria-haspopup", "dialog");
-  button.setAttribute("aria-expanded", "false");
-  button.setAttribute("aria-controls", "reading-settings-panel");
+  if (button) {
+    button.title = "外观";
+    button.setAttribute("aria-label", "外观");
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", "reading-settings-panel");
+  }
 
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] => {
     const el = doc.createElement(tag);
@@ -516,7 +519,9 @@ export function mountReadingSettings(host: ReadingSettingsHost): ReadingSettings
     return row;
   }
 
-  const panel = make("dialog", "reading-settings-panel");
+  const panel = host.inline
+    ? make("div", "reading-settings-panel reading-settings-inline")
+    : make("dialog", "reading-settings-panel");
   panel.id = "reading-settings-panel";
   panel.setAttribute("aria-labelledby", "reading-settings-title");
 
@@ -529,6 +534,7 @@ export function mountReadingSettings(host: ReadingSettingsHost): ReadingSettings
   closeBtn.setAttribute("aria-label", "关闭");
   closeBtn.append(icon(X));
   head.append(title, closeBtn);
+  if (host.inline) head.hidden = true;
 
   const specimen = make("div", "msg assistant markdown reading-specimen");
   specimen.setAttribute("aria-hidden", "true");
@@ -582,7 +588,7 @@ export function mountReadingSettings(host: ReadingSettingsHost): ReadingSettings
   const pages = [
     { name: "文字", kids: () => [fontTiles(), sizeRow(), choiceRow("lineHeight"), choiceRow("letterSpacing"), choiceRow("margin"), choiceRow("align"), choiceRow("paragraph")] },
     { name: "回答", kids: () => [choiceRow("heading"), choiceRow("list"), choiceRow("code"), choiceRow("link")] },
-    { name: "外观", kids: () => [toneBox, schemeField.row] },
+    { name: host.inline ? "颜色" : "外观", kids: () => [toneBox, schemeField.row] },
   ];
   const tabList = make("div", "appearance-seg appearance-tabs");
   tabList.setAttribute("role", "tablist");
@@ -665,21 +671,22 @@ export function mountReadingSettings(host: ReadingSettingsHost): ReadingSettings
   });
 
   function openPanel(): void {
+    if (host.inline) return;
     void syncTheme();
-    panel.showModal();
-    button.setAttribute("aria-expanded", "true");
+    if (panel instanceof HTMLDialogElement) panel.showModal();
+    button?.setAttribute("aria-expanded", "true");
   }
 
   function closePanel(): void {
-    if (panel.open) panel.close();
+    if (panel instanceof HTMLDialogElement && panel.open) panel.close();
   }
 
   const onTrigger = () => openPanel();
-  button.addEventListener("click", onTrigger);
+  button?.addEventListener("click", onTrigger);
   closeBtn.addEventListener("click", closePanel);
   panel.addEventListener("close", () => {
-    button.setAttribute("aria-expanded", "false");
-    (host.returnFocus ?? button).focus();
+    button?.setAttribute("aria-expanded", "false");
+    (host.returnFocus ?? button)?.focus();
   });
 
   resetBtn.addEventListener("click", () => {
@@ -699,6 +706,7 @@ export function mountReadingSettings(host: ReadingSettingsHost): ReadingSettings
   chrome.storage.onChanged.addListener(onThemeChanged);
 
   syncControls(store.prefs);
+  if (host.inline) void syncTheme();
   void store.start();
 
   return {
@@ -706,7 +714,7 @@ export function mountReadingSettings(host: ReadingSettingsHost): ReadingSettings
     open: openPanel,
     close: closePanel,
     destroy: () => {
-      button.removeEventListener("click", onTrigger);
+      button?.removeEventListener("click", onTrigger);
       chrome.storage.onChanged.removeListener(onThemeChanged);
       store.stop();
       panel.remove();

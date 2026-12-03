@@ -41,7 +41,7 @@ path.point{stroke:#2d4a86;stroke-width:2.5;opacity:1;transition:opacity var(--d-
 .hud b{color:#141413;font-weight:600}
 kbd{font:11px -apple-system,BlinkMacSystemFont,sans-serif;color:#77756d;border:1px solid rgba(20,20,19,.12);border-radius:5px;padding:0 5px}
 .shooting .dim,.shooting .hud{visibility:hidden}
-@keyframes pop{from{transform:scale(0)}}
+@keyframes pop{from{opacity:0;transform:scale(.9)}}
 @keyframes rise{from{opacity:0;transform:translate(-50%,8px)}}
 @media (prefers-reduced-motion: reduce){.num,.hud{animation:none}}
 </style><div class="wrap"><svg></svg><div class="mode dim"></div><div class="mode catch" role="application" aria-label="圈出来问：按住拖动圈出想问的地方，Esc 退出"></div>
