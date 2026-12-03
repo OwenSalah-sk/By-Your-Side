@@ -91,8 +91,13 @@ try {
   await save();
   assert.equal(await rp.evaluate(settings, `chrome.storage.local.get('inproc_voice_key').then(s=>s.inproc_voice_key === ${JSON.stringify(key)})`), true, "未改右侧语音凭据");
   await rp.screenshot(settings, join(out, "01-realtime-settings.png"));
+  const settingsDocument = await rp.evaluate(settings, `Math.round(performance.timeOrigin)`);
   await rp.cdp.send("Page.reload", {}, settings);
-  await until(async () => await rp.evaluate(settings, "document.querySelector('#dictation-provider')?.value === 'stepfun-realtime' && document.querySelector('#dictation-key-source')?.value === 'voice'") || undefined, 15000, "重开设置保留服务与凭据来源");
+  await until(async () => {
+    const now = await rp.evaluate(settings, "({ origin: Math.round(performance.timeOrigin), ready: document.readyState, provider: document.querySelector('#dictation-provider')?.value, source: document.querySelector('#dictation-key-source')?.value })").catch(() => null);
+
+    return (now && now.origin !== settingsDocument && now.ready === "complete" && now.provider === 'stepfun-realtime' && now.source === 'voice') || undefined;
+  }, 15000, "重开设置保留服务与凭据来源");
   checked.push("显式沿用语音对话凭据、真实连接测试、保存与重开");
   const panelId = await rp.openSidePanel(); panel = await rp.attach(panelId); await observe(panel);
   await until(async () => await rp.evaluate(panel, "!!document.querySelector('#dictate-btn')") || undefined, 15000, "真侧栏");

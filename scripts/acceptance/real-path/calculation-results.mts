@@ -80,8 +80,14 @@ try {
   const adjusted = await seen(); check(adjusted, 500000, 0, 20); evidence.adjusted = adjusted;
   await rp.cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: "dark" }] }, panel);
   await rp.screenshot(panel, join(out, "adjusted-dark.png"));
-  await rp.cdp.send("Page.reload", {}, panel); await ready(panel);
-  await until(async () => (await seen())?.inputs.find(x => x.id === "amount")?.value === "500000", 15000, "重开后保留输入");
+  const panelDocument = await rp.evaluate(panel, `Math.round(performance.timeOrigin)`);
+  await rp.cdp.send("Page.reload", {}, panel);
+  await until(async () => {
+    const now = await rp.evaluate(panel, `({ origin: Math.round(performance.timeOrigin), ready: document.readyState, usable: document.querySelector("#conversation-new")?.disabled === false && document.querySelector("#send-btn")?.disabled === false })`).catch(() => null);
+
+    return (now && now.origin !== panelDocument && now.ready === "complete" && now.usable) || undefined;
+  }, 60000, "重开后侧栏就绪");
+  await until(async () => (await seen().catch(() => null))?.inputs.find(x => x.id === "amount")?.value === "500000", 15000, "重开后保留输入");
   const reopened = await seen(); check(reopened, 500000, 0, 20); evidence.reopened = reopened;
   await rp.screenshot(panel, join(out, "reopened.png"));
   await rp.click(panel, "#conversation-new"); await ready(panel);

@@ -104,8 +104,13 @@ try {
   await rp.cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] }, panel);
   await sleep(100);
 
+  const panelDocument = await rp.evaluate(panel, `Math.round(performance.timeOrigin)`);
   await rp.cdp.send("Page.reload", {}, panel);
-  await until(async () => (await rp.evaluate(panel, `document.documentElement.dataset.tone === "warm"`)) || undefined, 5_000, "reloaded panel keeps warm tone");
+  await until(async () => {
+    const now = await rp.evaluate(panel, `({ origin: Math.round(performance.timeOrigin), ready: document.readyState, tone: document.documentElement.dataset.tone })`).catch(() => null);
+
+    return (now && now.origin !== panelDocument && now.ready === "complete" && now.tone === "warm") || undefined;
+  }, 5_000, "reloaded panel keeps warm tone");
 
   await openAppearance();
   await rp.click(panel, `.tone-option[data-tone-option="blue"]`);

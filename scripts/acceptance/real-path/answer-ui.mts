@@ -154,8 +154,13 @@ try {
   await rp.screenshot(panel, join(artifacts, "3-handed-back.png"));
 
   sessions.clear();
+  const panelDocument = await rp.evaluate(panel, `Math.round(performance.timeOrigin)`);
   await rp.cdp.send("Page.reload", {}, panel);
-  await until(async () => await rp.evaluate(panel, 'document.readyState === "complete" && document.querySelector("#send-btn")?.disabled === false && !!document.querySelector("#messages iframe.gc-app-iframe")') || undefined, 30_000, "重开侧栏后页面就绪");
+  await until(async () => {
+    const now = await rp.evaluate(panel, '({ origin: Math.round(performance.timeOrigin), ready: document.readyState, usable: document.querySelector("#send-btn")?.disabled === false, card: !!document.querySelector("#messages iframe.gc-app-iframe") })').catch(() => null);
+
+    return (now && now.origin !== panelDocument && now.ready === "complete" && now.usable && now.card) || undefined;
+  }, 30_000, "重开侧栏后页面就绪");
   await until(async () => (await frameText()).includes("合计 2040 元") || undefined, 30_000, "重开侧栏后状态还在");
   await sleep(500);
   await rp.screenshot(panel, join(artifacts, "4-restored.png"));
