@@ -149,8 +149,13 @@ try {
     const before = await rp.evaluate(page, `document.querySelector('#selection-bar').checked`);
     await click('#selection-bar');
     await until(async () => await rp.evaluate(second, `document.querySelector('#selection-bar').checked === ${JSON.stringify(!before)}`) || undefined, 5000, '另一窗口同步偏好');
+    const documentBeforeReload = await rp.evaluate(page, `Math.round(performance.timeOrigin)`);
     await rp.cdp.send('Page.reload', {}, page);
-    await until(async () => await rp.evaluate(page, `document.querySelector('#settings-nav button.active')?.dataset.settingsPage === 'web' && document.querySelector('#selection-bar').checked === ${JSON.stringify(!before)}`) || undefined, 15000, '重开后保留页面和偏好');
+    await until(async () => {
+      const now = await rp.evaluate(page, `({ origin: Math.round(performance.timeOrigin), ready: document.readyState, page: document.querySelector('#settings-nav button.active')?.dataset.settingsPage, checked: document.querySelector('#selection-bar')?.checked })`).catch(() => null);
+
+      return (now && now.origin !== documentBeforeReload && now.ready === 'complete' && now.page === 'web' && now.checked === !before) || undefined;
+    }, 15000, '重开后保留页面和偏好');
     await rp.screenshot(page, join(out, '07-preferences.png'));
     await nav('tasks');
     assert.equal(await rp.evaluate(page, `document.querySelector('#open-threads').checkVisibility() && document.querySelector('#attention-cues').checkVisibility()`), true, '继续任务与提示音同在任务页');
