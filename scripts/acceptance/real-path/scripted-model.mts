@@ -105,7 +105,7 @@ async function body(req: IncomingMessage): Promise<string> {
   return text;
 }
 
-export type TranslateOptions = { maxConcurrent?: number; delayMs?: number;  failNext?: number };
+export type TranslateOptions = { maxConcurrent?: number; delayMs?: number;  textFor?: (source: string) => string; failNext?: number };
 
 const THROTTLE_BODY = JSON.stringify({ error: { type: "permission_error", message: "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again." }, type: "error" });
 
@@ -193,7 +193,7 @@ export async function startScriptedModel(rules: Rule[], translate?: TranslateOpt
       try {
         await new Promise((done) => setTimeout(done, translate.delayMs ?? 800));
         const input = JSON.parse(textOf(messages.find((m) => m.role === "user")?.content)) as { blocks: Array<{ segments: Array<{ id: string; text: string }> }> };
-        const out = input.blocks.flatMap((b) => b.segments.map((seg) => ({ id: seg.id, text: `中文译文：${seg.text}` })));
+        const out = input.blocks.flatMap((b) => b.segments.map((seg) => ({ id: seg.id, text: translate.textFor?.(seg.text) ?? `中文译文：${seg.text}` })));
         const step = { text: JSON.stringify(out) };
 
         if (payload.stream === false) json(res, step, `call_${++calls}`);

@@ -14,10 +14,20 @@ export const needsTranslation = (text: string) => /\p{L}/u.test(text);
 
 const isExemptToken = (text: string) => text.length <= 3 || /^(?:[a-z][\w+.-]*:\/\/|www\.)\S+$/i.test(text) || (!/\s/.test(text) && /[_@/\\.:()[\]{}<>=#$]|\d/.test(text));
 
+export function isUntranslatedSentence(source: string, translated: string, language: string): boolean {
+  const text = source.trim();
+
+  if (text !== translated.trim() || !/中文|汉语|漢語|chinese|\bzh\b/i.test(language)) return false; // WHY: hardcode-ok 目标语言字段同时接受语言名称和语言代码。
+  if (/\p{Script=Han}/u.test(text) || isExemptToken(text)) return false;
+
+  return /\p{L}[\p{L}\p{M}]*\s+[\p{L}\p{M}]/u.test(text) && /\p{Sentence_Terminal}[\p{Pe}\p{Pf}"']*$/u.test(text);
+}
+
 function looksUntranslated(source: string, translated: string, language: string): boolean {
   const text = source.trim();
 
   if (text !== translated.trim() || isExemptToken(text)) return false;
+  if (isUntranslatedSentence(text, translated, language)) return true;
 
   return /中文|汉语|漢語|日本語|日语|日語|한국|韩语|韓語|chinese|japanese|korean|\bzh\b/i.test(language) ? /\p{Script=Latin}/u.test(text) : /[^\P{L}\p{Script=Latin}]/u.test(text);
 }
@@ -216,6 +226,14 @@ export async function runPageTranslation(
       if (stop.aborted) throw new ModelFailure();
       const returned = new Set(translations.map(t => t.id));
       missed(blocks.filter(b => !b.segments.some(s => returned.has(s.id))).map(b => b.id));
+      const texts = new Map(translations.map(s => [s.id, s.text]));
+      const accepted = new Set<string>();
+      for (const block of blocks) {
+        if (block.segments.some(s => isUntranslatedSentence(s.text, texts.get(s.id) ?? '', language))) givenUp.add(block.id);
+        else for (const segment of block.segments) accepted.add(segment.id);
+      }
+      translations = translations.filter(s => accepted.has(s.id));
+      if (!translations.length) return;
       const receipt = await call({...target, action: 'apply', translations});
       latest = receipt;
       acknowledgedWrite ||= (receipt.applied ?? receipt.translated) > 0;

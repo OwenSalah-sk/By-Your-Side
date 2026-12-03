@@ -17,7 +17,7 @@ import { isPageTextEvidence } from '../../shared/page-text-evidence.js';
 import { isTransientModelError } from "../../shared/provider-busy.js";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { elementText, redactObservedText } from './task-evidence.js';
-import { translationPrompt, isProviderThrottle, salvageTranslations, needsTranslation, translationModelBlocks, restoreTranslationWhitespace, type TranslateMeta } from "./page-translation.js";
+import { translationPrompt, isUntranslatedSentence, isProviderThrottle, salvageTranslations, needsTranslation, translationModelBlocks, restoreTranslationWhitespace, type TranslateMeta } from "./page-translation.js";
 import type { TranslationBlock, TranslationReceipt, TranslationRequest, TranslationSegment } from "../../shared/page-translation.js";
 import { readingContext, readingHandoffContext, isReadingTranslation, READING_ACT_MARKER, READING_ANSWER_LIMIT, READING_KINDS, READING_KIND_SELECTION_LIMIT, type ReadingKind, type ReadingTranscript } from "../../shared/reading.js";
 import {createTaskResultsTool} from "./task-results.js";
@@ -2178,6 +2178,10 @@ return;}
     return model ? `${model.provider}/${model.id}` : null;
   }
 
+  private usableTranslation(block: TranslationBlock, language: string, texts: Array<string | undefined>): texts is string[] {
+    return texts.length === block.segments.length && texts.every((text, i) => text !== undefined && !isUntranslatedSentence(block.segments[i]!.text, text, language));
+  }
+
   private translateAndRemember(blocks: TranslationBlock[], language: string, signal: AbortSignal, meta: TranslateMeta): Promise<TranslationSegment[]> {
     const model = this.translationModel();
     const request = this.requestPageTranslation(blocks, language, signal, meta);
@@ -2185,7 +2189,13 @@ return;}
     if (model) {
       const texts = request.then(segments => new Map(segments.map(segment => [segment.id, segment.text])), () => new Map<string, string>());
 
-      for (const block of blocks) translationMemory.remember(translationMemory.key(model, language, this.translationStyleText(), block), texts.then(got => block.segments.every(segment => got.has(segment.id)) ? block.segments.map(segment => got.get(segment.id)!) : null));
+      for (const block of blocks) {
+        const key = translationMemory.key(model, language, this.translationStyleText(), block);
+        translationMemory.remember(key, texts.then(got => {
+          const values = block.segments.map(segment => got.get(segment.id));
+          return this.usableTranslation(block, language, values) ? values : null;
+        }));
+      }
     }
 
     return request;
@@ -2193,7 +2203,7 @@ return;}
 
   async translatePageBatch(blocks: TranslationBlock[], language: string, signal: AbortSignal, meta?: TranslateMeta): Promise<TranslationSegment[]> {
     const model = this.translationModel();
-    const known = model ? blocks.map(block => translationMemory.get(translationMemory.key(model, language, this.translationStyleText(), block))) : [];
+    const known = model && !meta?.retry ? blocks.map(block => translationMemory.get(translationMemory.key(model, language, this.translationStyleText(), block))) : [];
     const startedAt = Date.now();
     const remembered = new Map<TranslationBlock, string[]>();
 
@@ -2203,7 +2213,7 @@ return;}
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       })]);
 
-      blocks.forEach((block, i) => { const got = texts[i]; if (got && got.length === block.segments.length) remembered.set(block, got); });
+      blocks.forEach((block, i) => { const got = texts[i]; if (got && this.usableTranslation(block, language, got)) remembered.set(block, got); });
     }
 
     const missing = blocks.filter(block => !remembered.has(block));
