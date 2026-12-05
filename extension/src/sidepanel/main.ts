@@ -252,6 +252,8 @@ function attachDeliverySources(answer: HTMLElement, delivery: UserDelivery): voi
 
 const PLACEHOLDER_IDLE = "说说你想完成什么…";
 
+const PLACEHOLDER_NO_MODEL = "也可以先写下想做的事，连上模型后自动发…";
+
 const PLACEHOLDER_RUNNING = "补充或改方向…";
 
 const PLACEHOLDER_USER = "补充要求，按 Enter 保存。点「交还」后生效";
@@ -805,11 +807,16 @@ function updateStarterVisibility(): void {
 
 let modelConnected: boolean | null = null;
 
+const idlePlaceholder = () => modelConnected === false ? PLACEHOLDER_NO_MODEL : PLACEHOLDER_IDLE;
+
 function paintStarterModelState(): void {
   const none = modelConnected === false;
   app.classList.toggle("no-model", none);
   document.getElementById("starter-title")!.textContent = none ? "先连接模型" : "";
   document.getElementById("starter-sub")!.textContent = none ? "连接以后，助手就能读这个页面、整理信息、在页面上操作。" : "";
+  if (inputEl.placeholder === PLACEHOLDER_IDLE || inputEl.placeholder === PLACEHOLDER_NO_MODEL) {
+    inputEl.placeholder = idlePlaceholder();
+  }
 }
 
 document.getElementById("starter-connect")!.onclick = () => void chrome.runtime.openOptionsPage();
@@ -832,7 +839,11 @@ void chrome.storage.local.get(INPROC_CONFIG_KEY).then((stored) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && INPROC_CONFIG_KEY in changes) modelSaved = !!changes[INPROC_CONFIG_KEY]!.newValue;
+  if (area === "local" && INPROC_CONFIG_KEY in changes) {
+    modelSaved = !!changes[INPROC_CONFIG_KEY]!.newValue;
+
+    if (modelSaved && modelConnected === false) { modelConnected = true; paintStarterModelState(); }
+  }
 });
 
 function noteModelPresence(model: string | undefined, models: ModelOption[] | undefined): void {
@@ -2927,7 +2938,7 @@ function setSessionState(sessionId: string, state: AgentRunState): void {
           ? (handoffCard?.dataset.choice === "true" ? "回复你的选择，我会接着做" : handoffCard ? "做好了说一声，我接着做" : PLACEHOLDER_USER)
           : flags.composer === "running"
             ? PLACEHOLDER_RUNNING
-            : PLACEHOLDER_IDLE;
+            : idlePlaceholder();
 
   if (flags.userHasPage && currentRun) {
     stopLiveSeconds(currentRun);

@@ -1331,6 +1331,7 @@ details.run-steps.done .chip.error { background: transparent; }
 #starter-connect { display: none; border: 0; border-radius: var(--r); background: var(--text-primary); color: var(--content-bg); font-size: var(--fs-meta); padding: 6px 12px; cursor: pointer; }
 #starter-connect:focus-visible { outline: 2px solid var(--apple-blue); outline-offset: 1px; }
 #app.no-model #starter-connect { display: inline-flex; }
+#app.no-model #composer :is(#translate-btn, #dictate-btn, .voice-start) { display: none; }
 
 .composer-dock-wrap {
   margin: var(--s-2) var(--s-3) var(--s-3);
