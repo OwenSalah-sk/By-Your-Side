@@ -194,8 +194,8 @@ button.icon.small svg { width: 14px; height: 14px; stroke-width: 1.8; }
 .event input::placeholder { color: var(--ink-mute); }
 .event input:focus-visible { box-shadow: 0 0 0 2px var(--pen-soft); }
 .event .when { font-size: var(--t-ui); color: var(--ink-fg-2); }
-.event .go { justify-self: start; padding: 0 14px; background: var(--pen); color: var(--on-pen); }
-@media (hover: hover) and (pointer: fine) { .event .go:not(:disabled):hover { background: var(--pen); filter: brightness(1.1); } }
+.event .go { justify-self: start; padding: 0 14px; background: var(--ink-fg); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .event .go:not(:disabled):hover { background: color-mix(in srgb, var(--ink-fg) 86%, var(--ink)); } }
 .event .saved { font-size: var(--t-meta); color: var(--ink-mute); }
 .event .saved:empty { display: none; }
 .status.err { color: var(--warn); }
@@ -213,9 +213,9 @@ button.depth[aria-pressed="true"] { color: var(--pen); background: var(--ink-hov
 .foot .handoff svg { width: 14px; height: 14px; }
 textarea { resize: none; flex: 1; min-width: 0; height: 34px; max-height: 100px; padding: 7px 6px 6px; border: 0; background: transparent; outline: none; line-height: 20px; font-size: 14px; color: var(--ink-fg); }
 textarea::placeholder { color: var(--ink-mute); }
-button.send { width: 32px; padding: 0; border-radius: 50%; background: var(--pen); }
-button.send svg { color: var(--on-pen); width: 15px; height: 15px; stroke-width: 2; }
-@media (hover: hover) and (pointer: fine) { button.send:not(:disabled):hover { background: var(--pen); filter: brightness(1.1); } }
+button.send { width: 32px; padding: 0; border-radius: 50%; background: var(--ink-fg); }
+button.send svg { color: var(--ink); width: 15px; height: 15px; stroke-width: 2; }
+@media (hover: hover) and (pointer: fine) { button.send:not(:disabled):hover { background: color-mix(in srgb, var(--ink-fg) 86%, var(--ink)); } }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 10px 10px; padding: 0; overflow: visible; }
 .chips button { height: 29px; padding: 0 10px; border: 1px solid var(--ink-rule); border-radius: 999px; background: var(--ink); font-size: var(--t-meta); color: var(--ink-fg-2); }
 .chips button:hover { color: var(--ink-fg); }

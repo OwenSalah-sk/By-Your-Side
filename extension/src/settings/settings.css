@@ -97,8 +97,8 @@ label.row { cursor: pointer; }
 .btn { height: 32px; padding: 0 12px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--content-bg); cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; transition: background var(--m-quick) var(--e-glide), transform var(--d-tap) var(--e-enter); }
 .btn:hover { background: var(--content-subtle); }
 .btn-quiet { background: transparent; }
-.btn.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.btn.btn-primary:hover { background: var(--accent); filter: brightness(.92); }
+.btn.btn-primary { background: var(--text-primary); border-color: var(--text-primary); color: var(--content-bg); }
+.btn.btn-primary:hover { background: color-mix(in srgb, var(--text-primary) 86%, var(--content-bg)); border-color: transparent; }
 .btn.btn-danger { border-color: var(--err); color: var(--err); background: transparent; }
 .btn.btn-danger:hover { background: var(--err-soft); }
 @media (hover: hover) and (pointer: fine) {

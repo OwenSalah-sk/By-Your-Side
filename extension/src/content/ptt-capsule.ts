@@ -50,7 +50,8 @@ canvas{width:36px;height:36px;flex:none}
 kbd{border:1px solid var(--ink-rule);border-radius:5px;padding:0 5px;font:inherit;color:var(--ink-fg-2)}
 button{all:unset;box-sizing:border-box;padding:5px 11px;border-radius:99px;background:var(--ink-raised);color:var(--ink-fg);font-weight:600;cursor:pointer}
 button:hover{background:var(--ink-hover)}
-button.primary{background:var(--pen);color:var(--on-pen)}
+button.primary{background:var(--ink-fg);color:var(--ink)}
+button.primary:hover{background:color-mix(in srgb,var(--ink-fg) 86%,var(--ink))}
 button.x{padding:4px 7px;background:transparent;color:var(--ink-mute);font-weight:400}
 button.x:hover{color:var(--ink-fg);background:var(--ink-hover)}
 button:focus-visible{outline:2px solid var(--pen);outline-offset:2px}
