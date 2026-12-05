@@ -4,7 +4,6 @@ import { OVERLAY_ATTR } from "../../shared/overlay.js";
 import { holdAttach, releaseAttachHold, sendCommand } from "../debugger.js";
 import { resolveWorkingTab } from "../state.js";
 import { oneLine } from "../util.js";
-import { readCurrentDocument } from "./page-readiness.js";
 import { withTimeout } from "../timeout.js";
 
 interface ScreenshotResult {
@@ -41,6 +40,7 @@ async function curtain(tabId: number, hidden: boolean, beforeDispatch?: Dispatch
       world: "ISOLATED",
       func: async (attr: string, mark: string, hide: boolean) => {
         const nodes = document.querySelectorAll(`[${attr}]`);
+        let changed = false;
 
         for (const node of nodes) {
           const el = node as HTMLElement;
@@ -49,6 +49,7 @@ async function curtain(tabId: number, hidden: boolean, beforeDispatch?: Dispatch
             if (!el.hasAttribute(mark)) {
               el.setAttribute(mark, el.style.visibility || "");
               el.style.visibility = "hidden";
+              changed = true;
             }
           } else if (el.hasAttribute(mark)) {
             el.style.visibility = el.getAttribute(mark) || "";
@@ -56,7 +57,7 @@ async function curtain(tabId: number, hidden: boolean, beforeDispatch?: Dispatch
           }
         }
 
-        if (hide) {
+        if (hide && changed) {
           await Promise.race([
             new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
             new Promise<void>((resolve) => setTimeout(resolve, 200)),
@@ -170,22 +171,26 @@ function parseViewport(reading: RawViewportReading | undefined): ViewportMetrics
 
 async function queryViewport(
   tabId: number,
-): Promise<ViewportMetrics> {
-  const unknown = { cssWidth: 0, cssHeight: 0, devicePixelRatio: 0, scrollX: 0, scrollY: 0 };
+): Promise<ViewportMetrics & { documentId?: string }> {
+  const unknown: ViewportMetrics & { documentId?: string } = { cssWidth: 0, cssHeight: 0, devicePixelRatio: 0, scrollX: 0, scrollY: 0 };
 
   try {
     const results = await withTimeout(chrome.scripting.executeScript({
       target: { tabId },
+      injectImmediately: true,
       world: "ISOLATED",
       func: () => {
         return { w: innerWidth, h: innerHeight, dpr: devicePixelRatio, x: scrollX, y: scrollY };
       },
     }), 3000, "Screenshot viewport read timed out");
 
-    const v = results[0]?.result as { w?: unknown; h?: unknown; dpr?: unknown; x?: unknown; y?: unknown } | undefined;
+    const first = results[0];
+    const v = first?.result as { w?: unknown; h?: unknown; dpr?: unknown; x?: unknown; y?: unknown } | undefined;
     const parsed = parseViewport(v);
 
-    if (parsed) return parsed;
+    if (parsed) return first?.documentId ? { ...parsed, documentId: first.documentId } : parsed;
+
+    return first?.documentId ? { ...unknown, documentId: first.documentId } : unknown;
   } catch {
   }
 
@@ -245,8 +250,11 @@ async function buildResult(opts: {
   scroll?: { x: number; y: number };
   density?: number;
 }): Promise<ScreenshotResult> {
-  const pixels = await pngPixels(opts.dataUrl);
-  const post = await chrome.tabs.get(opts.tabId);
+  const [pixels, post, viewport] = await Promise.all([
+    pngPixels(opts.dataUrl),
+    chrome.tabs.get(opts.tabId),
+    queryViewport(opts.tabId),
+  ]);
 
   if ((post.url ?? "") !== (opts.preUrl ?? "")) {
     throw new Error(
@@ -264,16 +272,13 @@ async function buildResult(opts: {
     }
   }
 
-  const viewport = await queryViewport(opts.tabId);
   const mismatch = viewportMismatch(opts.preViewport, viewport);
 
   if (mismatch || (opts.scroll && (viewport.scrollX !== opts.scroll.x || viewport.scrollY !== opts.scroll.y))) {
     throw new Error(`截图期间视口变化（${mismatch ?? "滚动位置改变"}），已丢弃本次截图，请重拍。`);
   }
 
-  const currentDocument = await readCurrentDocument(opts.tabId);
-
-  if (opts.documentId && currentDocument?.documentId !== opts.documentId) {
+  if (opts.documentId && viewport.documentId !== opts.documentId) {
     throw new Error("STALE_DOCUMENT: 截图期间文档被替换，已丢弃旧图，请重新观察。");
   }
 
@@ -326,6 +331,19 @@ async function visibleFallback(tab: chrome.tabs.Tab, cdpError: unknown): Promise
   return await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
 }
 
+function assertValidClip(clip: { x: number; y: number; width: number; height: number; scale?: number }): void {
+  if (
+    !Number.isFinite(clip.x) ||
+    !Number.isFinite(clip.y) ||
+    !Number.isFinite(clip.width) ||
+    !Number.isFinite(clip.height) ||
+    clip.width <= 0 || clip.height <= 0 || clip.x < 0 || clip.y < 0 ||
+    (clip.scale !== undefined && (!Number.isFinite(clip.scale) || clip.scale <= 0 || clip.scale > 4))
+  ) {
+    throw new Error("INVALID_ARGUMENT: screenshot.clip 需要有限正数 width/height 与有限 x/y（CSS 像素）");
+  }
+}
+
 export async function screenshot(
   params: {
     tabId?: number;
@@ -339,8 +357,6 @@ export async function screenshot(
   const tab = await resolveWorkingTab(params.tabId, sessionId);
 
   if (tab.id == null) throw new Error("工作标签页无效");
-  const pre = await chrome.tabs.get(tab.id);
-  const documentBefore = await readCurrentDocument(tab.id);
 
   if (params.scale !== undefined && params.scale !== "css" && params.scale !== "raw") throw new Error("INVALID_ARGUMENT: screenshot.scale must be css or raw");
   let scaleMode: "css" | "raw" = params.scale === "raw" ? "raw" : "css";
@@ -349,26 +365,22 @@ export async function screenshot(
   let fullPage = params.fullPage === true;
 
   if (clip) {
-    if (
-      !Number.isFinite(clip.x) ||
-      !Number.isFinite(clip.y) ||
-      !Number.isFinite(clip.width) ||
-      !Number.isFinite(clip.height) ||
-      clip.width <= 0 || clip.height <= 0 || clip.x < 0 || clip.y < 0 ||
-      (clip.scale !== undefined && (!Number.isFinite(clip.scale) || clip.scale <= 0 || clip.scale > 4))
-    ) {
-      throw new Error("INVALID_ARGUMENT: screenshot.clip 需要有限正数 width/height 与有限 x/y（CSS 像素）");
-    }
-
+    assertValidClip(clip);
     fullPage = false;
-  } else if (fullPage) {
-    const box = await contentBox(tab.id);
-
-    if (!box) throw new Error("无法读取全页内容尺寸，fullPage 截图未执行。");
-    clip = { x: 0, y: 0, width: box.width, height: box.height };
   }
 
-  const preViewport = await queryViewport(tab.id);
+  const [pre, preViewport, zoomValue, fullBox] = await Promise.all([
+    chrome.tabs.get(tab.id),
+    queryViewport(tab.id),
+    chrome.tabs.getZoom(tab.id).catch(() => 1),
+    fullPage ? contentBox(tab.id) : Promise.resolve(null),
+  ]);
+
+  if (fullPage) {
+    if (!fullBox) throw new Error("无法读取全页内容尺寸，fullPage 截图未执行。");
+    clip = { x: 0, y: 0, width: fullBox.width, height: fullBox.height };
+  }
+
   const dpr = preViewport.devicePixelRatio;
 
   if (!dpr || !preViewport.cssWidth || !preViewport.cssHeight) {
@@ -388,7 +400,7 @@ export async function screenshot(
         : 1;
 
   const density = dpr > 0 ? dpr * clipScale : undefined;
-  const zoom = region ? await chrome.tabs.getZoom(tab.id).catch(() => 1) : 1;
+  const zoom = region ? zoomValue : 1;
   const zoomedRegion = region && { x: region.x * zoom, y: region.y * zoom, width: region.width * zoom, height: region.height * zoom };
   const zoomedDensity = density && density / zoom;
   const fractional = zoomedRegion && [zoomedRegion.x, zoomedRegion.y, zoomedRegion.width, zoomedRegion.height].some(value => !Number.isInteger(value));
@@ -448,7 +460,7 @@ export async function screenshot(
       tabId: tab.id, dataUrl, source, preUrl: pre.url ?? "", preViewport,
       verifyForeground: source === "visible-tab", cssWidth, cssHeight,
       fullPage: fullPage || undefined, clip: params.clip, scale: params.clip?.scale !== undefined ? undefined : scaleMode,
-      documentId: documentBefore?.documentId,
+      documentId: preViewport.documentId,
       origin: region ? { x: region.x, y: region.y } : undefined,
       scroll: region ? { x: preViewport.scrollX, y: preViewport.scrollY } : undefined,
       density: source === "visible-tab" ? (dpr || undefined) : density,

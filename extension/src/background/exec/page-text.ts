@@ -33,19 +33,33 @@ function readMainText(max: number): { text: string; totalChars: number; url: str
     return true;
   };
   const visible = (el: Element) => el.checkVisibility() || isDisplayContents(el);
+  const visibleDescendant = (el: Element): boolean => {
+    if (el.checkVisibility()) return true;
+    const cs = getComputedStyle(el);
+
+    return cs.display === "contents" && cs.visibility !== "hidden" && cs.visibility !== "collapse";
+  };
   const visibleLabel = (el: Element): string => {
     let text = "";
     for (const node of el.childNodes) {
       if (node.nodeType === Node.TEXT_NODE) text += node.textContent ?? "";
       else if (node.nodeType === Node.ELEMENT_NODE) {
         const child = node as Element;
-        if (!SKIP.has(child.tagName) && child.getAttribute("aria-hidden") !== "true" && visible(child)) text += visibleLabel(child);
+        if (!SKIP.has(child.tagName) && child.getAttribute("aria-hidden") !== "true" && visibleDescendant(child)) text += visibleLabel(child);
       }
     }
     return text;
   };
   const candidates = [...document.querySelectorAll<HTMLElement>("main, article, [role=main]")].filter(visible);
-  const root = candidates.sort((a, b) => b.innerText.length - a.innerText.length)[0] ?? document.body;
+  let root: HTMLElement | null = document.body;
+  if (candidates.length === 1) root = candidates[0]!;
+  else if (candidates.length > 1) {
+    let bestLen = -1;
+    for (const candidate of candidates) {
+      const len = candidate.innerText.length;
+      if (len > bestLen) { bestLen = len; root = candidate; }
+    }
+  }
   const out: string[] = [];
   const externalLinks: Array<{ text: string; href: string }> = [];
   const internalLinks: Array<{ text: string; href: string }> = [];

@@ -28,6 +28,8 @@ interface SideAgentEffect {
   watch(token: string): { ok: true };
   diff(token: string): import("../../shared/effect.js").EffectReport | null;
   roots(token: string): Array<{ sel: string; field?: true }> | "many" | null;
+  finish(token: string): { roots: Array<{ sel: string; field?: true }> | "many" } | null;
+  finishWatch(token: string): Array<{ sel: string; field?: true }> | "many" | null;
   quietMs(token: string): number | null;
   end(token: string): { ok: true };
 }

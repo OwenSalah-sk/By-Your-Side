@@ -6,61 +6,96 @@ import { readCurrentDocument } from './exec/page-readiness.js';
 
 const allowedRoles = new Set(['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'treeitem', 'textbox', 'searchbox', 'combobox', 'spinbutton']);
 
+function propValue(n: AxNodeLite, name: string): unknown {
+  const props = n.properties;
+
+  if (!props) return undefined;
+
+  for (let i = 0; i < props.length; i++) {
+    if (props[i]!.name === name) return props[i]!.value?.value;
+  }
+
+  return undefined;
+}
+
 function focusableGeneric(n: AxNodeLite, textName: (n: AxNodeLite) => string): boolean {
   if ((n.role?.value ?? '') !== 'generic') return false;
-  const props = Object.fromEntries((n.properties ?? []).map(p => [p.name, p.value?.value]));
+  const focusable = propValue(n, 'focusable');
 
-  if (props.focusable !== true && props.focusable !== 'true') return false;
+  if (focusable !== true && focusable !== 'true') return false;
   const own = (n.name?.value ?? '').trim();
 
   return own.length > 0 || textName(n).length > 0;
+}
+
+const isBoolProp = (v: unknown): boolean => v === true || v === false || v === 'true' || v === 'false';
+
+function applyControlProps(c: BrowserControl, n: AxNodeLite): void {
+  const truth = (v: unknown) => v === true || v === 'true';
+
+  for (const p of n.properties ?? []) {
+    const v = p.value?.value;
+
+    if (p.name === 'readonly' && isBoolProp(v)) c.readOnly = truth(v);
+    else if (p.name === 'protected' && truth(v)) c.protected = true;
+    else if (p.name === 'invalid' && v !== undefined) c.invalid = v === false || v === 'false' ? false : truth(v) ? true : String(v);
+    else if ((p.name === 'selected' || p.name === 'expanded' || p.name === 'focused') && isBoolProp(v)) c[p.name] = truth(v);
+    else if (p.name === 'checked' && (isBoolProp(v) || v === 'mixed')) c.checked = v === 'mixed' ? 'mixed' : truth(v);
+    else if (p.name === 'url' && typeof v === 'string') c.url = v;
+  }
+
+  if (n.value?.value !== undefined && !c.protected) c.value = String(n.value.value);
 }
 
 function decisionControls(nodes: readonly AxNodeLite[], refs?: readonly number[]): BrowserControl[] {
   const keep = refs ? new Set(refs) : null;
   const result: BrowserControl[] = [];
   const seen = new Set<number>();
-  const byId = new Map(nodes.map(n => [n.nodeId, n]));
+  const byId = new Map<string, AxNodeLite>();
+  const childrenOf = new Map<string, AxNodeLite[]>();
+
+  for (const n of nodes) {
+    byId.set(n.nodeId, n);
+    if (!n.parentId) continue;
+    let list = childrenOf.get(n.parentId);
+
+    if (!list) { list = []; childrenOf.set(n.parentId, list); }
+    list.push(n);
+  }
+
   const scopeRoles = new Set(['form', 'dialog', 'alertdialog', 'group', 'region', 'article', 'listitem', 'row', 'treeitem']);
+  const visited = new Set<string>();
 
   const ancestor = (node: AxNodeLite, predicate: (parent: AxNodeLite) => boolean): AxNodeLite | undefined => {
     let current = node.parentId ? byId.get(node.parentId) : undefined;
-    const visited = new Set<string>();
+    visited.clear();
 
     while (current && !visited.has(current.nodeId) && visited.size < 64) {
       visited.add(current.nodeId);
 
-      if (predicate(current)) {
-        return current;
-      }
-
+      if (predicate(current)) return current;
       current = current.parentId ? byId.get(current.parentId) : undefined;
     }
 
     return undefined;
   };
 
-  const childrenOf = new Map<string, AxNodeLite[]>();
-
-  for (const n of nodes) {
-    if (!n.parentId) continue;
-    const list = childrenOf.get(n.parentId) ?? [];
-    list.push(n);
-    childrenOf.set(n.parentId, list);
-  }
-
+  const textNameCache = new Map<string, string>();
   const textName = (n: AxNodeLite): string => {
+    const cached = textNameCache.get(n.nodeId);
+
+    if (cached !== undefined) return cached;
     const parts: string[] = [];
     const stack = [...(childrenOf.get(n.nodeId) ?? [])];
-    const visited = new Set<string>([n.nodeId]);
+    const seenText = new Set<string>([n.nodeId]);
     let guard = 0;
 
     while (stack.length > 0 && guard < 64) {
       guard += 1;
       const cur = stack.pop();
 
-      if (!cur || visited.has(cur.nodeId)) continue;
-      visited.add(cur.nodeId);
+      if (!cur || seenText.has(cur.nodeId)) continue;
+      seenText.add(cur.nodeId);
       const role = cur.role?.value ?? '';
       const t = (cur.name?.value ?? '').trim();
 
@@ -72,24 +107,40 @@ function decisionControls(nodes: readonly AxNodeLite[], refs?: readonly number[]
       for (const ch of childrenOf.get(cur.nodeId) ?? []) stack.push(ch);
     }
 
-    return parts.join(' ').trim();
+    const out = parts.join(' ').trim();
+    textNameCache.set(n.nodeId, out);
+
+    return out;
   };
 
   const effectiveName = (n: AxNodeLite): string => (n.name?.value ?? '').trim() || textName(n);
   const admitted = new Set<string>();
+  const comboboxOptions = new Map<string, AxNodeLite[]>();
 
   for (const n of nodes) {
-    if (n.ignored || (n.role?.value ?? '') !== 'generic') continue;
+    const role = n.role?.value ?? '';
 
-    if (focusableGeneric(n, textName)) admitted.add(n.nodeId);
+    if (role === 'option' && n.backendDOMNodeId) {
+      const box = ancestor(n, p => p.role?.value === 'combobox');
+
+      if (box) {
+        let list = comboboxOptions.get(box.nodeId);
+
+        if (!list) { list = []; comboboxOptions.set(box.nodeId, list); }
+        list.push(n);
+      }
+    }
+
+    if (!n.ignored && role === 'generic' && focusableGeneric(n, textName)) admitted.add(n.nodeId);
   }
 
   const decides = (n: AxNodeLite): boolean => allowedRoles.has(n.role?.value ?? '') || admitted.has(n.nodeId);
   const descendants = new Map<string, number>();
 
-  for (const n of nodes.filter(n => !n.ignored && decides(n))) {
+  for (const n of nodes) {
+    if (n.ignored || !decides(n)) continue;
     let p = n.parentId ? byId.get(n.parentId) : undefined;
-    const visited = new Set<string>();
+    visited.clear();
 
     while (p && !visited.has(p.nodeId) && visited.size < 64) {
       visited.add(p.nodeId);
@@ -98,34 +149,17 @@ function decisionControls(nodes: readonly AxNodeLite[], refs?: readonly number[]
     }
   }
 
+  const truth = (v: unknown) => v === true || v === 'true';
+
   for (const n of nodes) {
     const id = n.backendDOMNodeId;
     const role = n.role?.value ?? '';
 
-    if (n.ignored || !id || seen.has(id) || !decides(n) || (keep && !keep.has(id))) {
-      continue;
-    }
+    if (n.ignored || !id || seen.has(id) || !decides(n) || (keep && !keep.has(id))) continue;
 
     seen.add(id);
-    const props = Object.fromEntries((n.properties ?? []).map(p => [p.name, p.value?.value]));
-    const truth = (v: unknown) => v === true || v === 'true';
-    const c: BrowserControl = { ref: `@${id}`, role, name: effectiveName(n), disabled: truth(props.disabled) };
-
-    if ([true, false, 'true', 'false'].includes(props.readonly as string | boolean)) {
-      c.readOnly = truth(props.readonly);
-    }
-
-    if (truth(props.protected)) {
-      c.protected = true;
-    }
-
-    if (props.invalid !== undefined) {
-      c.invalid = props.invalid === false || props.invalid === 'false' ? false : props.invalid === true || props.invalid === 'true' ? true : String(props.invalid);
-    }
-
-    if (n.value?.value !== undefined && !c.protected) {
-      c.value = String(n.value.value);
-    }
+    const c: BrowserControl = { ref: `@${id}`, role, name: effectiveName(n), disabled: truth(propValue(n, 'disabled')) };
+    applyControlProps(c, n);
 
     const scope = ancestor(n, p => scopeRoles.has((p.role?.value ?? '').toLowerCase())) ?? ancestor(n, p => {
       const parent = p.parentId ? byId.get(p.parentId) : undefined;
@@ -139,25 +173,11 @@ function decisionControls(nodes: readonly AxNodeLite[], refs?: readonly number[]
     }
 
     if (role === 'combobox') {
-      const options = nodes.filter(o => o.role?.value === 'option' && ancestor(o, p => p.role?.value === 'combobox')?.nodeId === n.nodeId && o.backendDOMNodeId);
+      const options = comboboxOptions.get(n.nodeId);
 
-      if (options.length) {
-        c.options = options.map(o => ({ ref: `@${o.backendDOMNodeId}`, label: o.name?.value ?? '', disabled: o.properties?.some(p => p.name === 'disabled' && truth(p.value?.value)) ?? false }));
+      if (options?.length) {
+        c.options = options.map(o => ({ ref: `@${o.backendDOMNodeId}`, label: o.name?.value ?? '', disabled: truth(propValue(o, 'disabled')) }));
       }
-    }
-
-    for (const key of ['selected', 'expanded', 'focused'] as const) {
-      if ([true, false, 'true', 'false'].includes(props[key] as string | boolean)) {
-        c[key] = truth(props[key]);
-      }
-    }
-
-    if ([true, false, 'true', 'false', 'mixed'].includes(props.checked as string | boolean)) {
-      c.checked = props.checked === 'mixed' ? 'mixed' : truth(props.checked);
-    }
-
-    if (typeof props.url === 'string') {
-      c.url = props.url;
     }
 
     result.push(c);
@@ -177,15 +197,25 @@ export function decisionDialogs(nodes: readonly AxNodeLite[]): string[] {
   return nodes.flatMap(n => !n.ignored && ['dialog', 'alertdialog'].includes(n.role?.value ?? '') ? [`${scopeIdentity(n)}:${n.name?.value ?? ''}`] : []).sort();
 }
 
-function decisionControlsTruncated(nodes: readonly AxNodeLite[], controls: readonly BrowserControl[]): boolean {
-  const admitted = new Set(decisionControls(nodes).map(control => control.ref));
+function hasDuplicateObservedBackendId(nodes: readonly AxNodeLite[], controls: readonly BrowserControl[]): boolean {
+  const admittedIds = new Set<number>();
 
-  const observed = nodes.filter(n => !n.ignored && n.backendDOMNodeId && admitted.has(`@${n.backendDOMNodeId}`)
-    && (allowedRoles.has(n.role?.value ?? '') || n.role?.value === 'generic'));
+  for (const control of controls) admittedIds.add(Number(control.ref.slice(1)));
+  const seenObserved = new Set<number>();
 
-  return admitted.size !== controls.length || controls.some(control => !admitted.has(control.ref))
-    || new Set(controls.map(control => control.ref)).size !== controls.length
-    || new Set(observed.map(n => n.backendDOMNodeId)).size !== observed.length;
+  for (const n of nodes) {
+    const id = n.backendDOMNodeId;
+
+    if (n.ignored || !id || !admittedIds.has(id)) continue;
+    const role = n.role?.value ?? '';
+
+    if (!allowedRoles.has(role) && role !== 'generic') continue;
+
+    if (seenObserved.has(id)) return true;
+    seenObserved.add(id);
+  }
+
+  return false;
 }
 
 const VIEW_CONTROL_BUDGET = 100;
@@ -435,25 +465,13 @@ export function collectDecisionControls(nodes: readonly AxNodeLite[], limit = MA
   const all = decisionControls(nodes);
 
   if (all.length <= limit) {
-    return { controls: all, collectionComplete: !decisionControlsTruncated(nodes, all), collectionLimitReached: false };
+    return { controls: all, collectionComplete: !hasDuplicateObservedBackendId(nodes, all), collectionLimitReached: false };
   }
 
   return { controls: all.slice(0, limit), collectionComplete: false, collectionLimitReached: true };
 }
 
 export async function readDecisionTree(tabId: number): Promise<AxNodeLite[]> {
-  const { root } = await sendCommand<{
-    root: {
-      nodeId: number;
-    };
-  }>(tabId, 'DOM.getDocument', { depth: 0 });
-
-  const { nodeIds } = await sendCommand<{
-    nodeIds: number[];
-  }>(tabId, 'DOM.querySelectorAll', { nodeId: root.nodeId, selector: '[data-sideagent-overlay],[data-sideagent-ask]' });
-
-  const excluded = new Set<number>();
-
   type Node = {
     backendNodeId?: number;
     children?: Node[];
@@ -461,27 +479,28 @@ export async function readDecisionTree(tabId: number): Promise<AxNodeLite[]> {
     contentDocument?: Node;
   };
 
-  const visit = (n: Node) => {
-    if (n.backendNodeId) {
-      excluded.add(n.backendNodeId);
-    }
+  const excludedPromise = (async () => {
+    const { root } = await sendCommand<{ root: { nodeId: number } }>(tabId, 'DOM.getDocument', { depth: 0 });
+    const { nodeIds } = await sendCommand<{ nodeIds: number[] }>(tabId, 'DOM.querySelectorAll', { nodeId: root.nodeId, selector: '[data-sideagent-overlay],[data-sideagent-ask]' });
+    const excluded = new Set<number>();
 
-    for (const c of [...n.children ?? [], ...n.shadowRoots ?? [], ...(n.contentDocument ? [n.contentDocument] : [])]) {
-      visit(c);
-    }
-  };
+    if (!nodeIds.length) return excluded;
+    const described = await Promise.all(nodeIds.map(nodeId => sendCommand<{ node: Node }>(tabId, 'DOM.describeNode', { nodeId, depth: -1, pierce: true })));
+    const visit = (n: Node) => {
+      if (n.backendNodeId) excluded.add(n.backendNodeId);
 
-  for (const nodeId of nodeIds) {
-    const { node } = await sendCommand<{
-      node: Node;
-    }>(tabId, 'DOM.describeNode', { nodeId, depth: -1, pierce: true });
+      for (const c of [...n.children ?? [], ...n.shadowRoots ?? [], ...(n.contentDocument ? [n.contentDocument] : [])]) visit(c);
+    };
 
-    visit(node);
-  }
+    for (const { node } of described) visit(node);
 
-  const tree = await sendCommand<{
-    nodes?: AxNodeLite[];
-  }>(tabId, 'Accessibility.getFullAXTree');
+    return excluded;
+  })();
+
+  const [excluded, tree] = await Promise.all([
+    excludedPromise,
+    sendCommand<{ nodes?: AxNodeLite[] }>(tabId, 'Accessibility.getFullAXTree'),
+  ]);
 
   return (tree.nodes ?? []).filter(n => !n.backendDOMNodeId || !excluded.has(n.backendDOMNodeId));
 }

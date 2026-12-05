@@ -242,16 +242,17 @@ import { overlayHostSelector } from "../shared/overlay.js";
 
   function stats(el: Element | null, c: ReturnType<typeof cheap>): EffectStats {
     const box = (el && el.isConnected ? el.closest(EFFECT_SCOPE_SEL) : null) ?? document.body;
+    const bodyTextLen = renderedLen(document.body);
 
     return {
       els: c.els,
       bodyKids: c.bodyKids,
       active: c.active,
-      bodyTextLen: renderedLen(document.body),
+      bodyTextLen,
       target: targetState(el),
       targetActive: !!el && el.isConnected && document.activeElement === el,
       scopeKids: box ? box.getElementsByTagName("*").length : 0,
-      scopeTextLen: renderedLen(box),
+      scopeTextLen: box === document.body ? bodyTextLen : renderedLen(box),
       alerts: collectAlerts(),
     };
   }
@@ -321,6 +322,28 @@ import { overlayHostSelector } from "../shared/overlay.js";
       const session = sessions.get(token);
 
       return session ? changedRoots(session.watch) : null;
+    },
+
+    finish(token: string): { roots: Array<{ sel: string; field?: true }> | "many" } | null {
+      const session = sessions.get(token);
+
+      if (!session?.base) return null;
+      const roots = changedRoots(session.watch);
+      session.watch.observer.disconnect();
+      sessions.delete(token);
+
+      return { roots };
+    },
+
+    finishWatch(token: string): Array<{ sel: string; field?: true }> | "many" | null {
+      const session = sessions.get(token);
+
+      if (!session) return null;
+      const roots = changedRoots(session.watch);
+      session.watch.observer.disconnect();
+      sessions.delete(token);
+
+      return roots;
     },
 
     quietMs(token: string): number | null {

@@ -5,7 +5,7 @@ import { withTimeout } from "../timeout.js";
 import { hasPageBaseline } from "../page-changes.js";
 import { readPageChanges } from "./snapshot.js";
 import { isOwnBackupDownload } from "../../shared/memory-backup.js";
-import { ERROR_PAGE_NOTE, readCurrentDocument, waitForInteractive } from "./page-readiness.js";
+import { ERROR_PAGE_NOTE, waitForInteractive } from "./page-readiness.js";
 
 const CONTENT_FILE = "content-effect.js";
 
@@ -23,17 +23,25 @@ interface EffectInput {
   selector?: string;
 }
 
-async function callPage<Args extends unknown[], Result>(
+async function callPageFrame<Args extends unknown[], Result>(
   tabId: number,
   func: (...args: Args) => Result,
   args: Args,
-): Promise<Awaited<Result>> {
+): Promise<{ result: Awaited<Result>; documentId?: string }> {
   const results = await chrome.scripting.executeScript<Args, Result>({ target: { tabId }, world: "ISOLATED", func, args });
   const first = results[0];
 
   if (!first) throw new Error("页面脚本未返回结果");
 
-  return first.result as Awaited<Result>;
+  return { result: first.result as Awaited<Result>, ...(first.documentId ? { documentId: first.documentId } : {}) };
+}
+
+async function callPage<Args extends unknown[], Result>(
+  tabId: number,
+  func: (...args: Args) => Result,
+  args: Args,
+): Promise<Awaited<Result>> {
+  return (await callPageFrame(tabId, func, args)).result;
 }
 
 async function ensureEffectScript(tabId: number): Promise<void> {
@@ -48,22 +56,25 @@ export async function beginEffect(
   const startedAt = Date.now();
 
   try {
-    await ensureEffectScript(tabId);
     const payload: EffectInput = { token, ...input };
-
-    const ack = await callPage<[EffectInput], Promise<{ ok?: boolean } | undefined> | { ok?: boolean } | undefined>(
+    const runBegin = () => callPageFrame<[EffectInput], Promise<{ ok?: boolean } | null> | { ok?: boolean } | null>(
       tabId,
-      (i: EffectInput) => window.__sideagent?.effect?.begin(i),
+      (i: EffectInput) => window.__sideagent?.effect ? window.__sideagent.effect.begin(i) : null,
       [payload],
     );
+    let reply = await runBegin();
 
-    if (!ack?.ok) return null;
+    if (reply.result === null) {
+      await ensureEffectScript(tabId);
+      reply = await runBegin();
+    }
+
+    if (!reply.result?.ok) return null;
 
     if (effectStarts.size > 50) effectStarts.delete(effectStarts.keys().next().value!);
     effectStarts.set(token, startedAt);
-    const documentId = (await readCurrentDocument(tabId))?.documentId;
 
-    if (documentId) effectDocuments.set(token, documentId);
+    if (reply.documentId) effectDocuments.set(token, reply.documentId);
 
     return token;
   } catch {
@@ -73,6 +84,7 @@ export async function beginEffect(
 
 export async function collectEffect(tabId: number, token: string | null, mark?: (phase: string) => void): Promise<EffectReport | undefined> {
   if (!token) return undefined;
+  let finishedInPage = false;
 
   try {
     const since = effectStarts.get(token);
@@ -87,14 +99,24 @@ export async function collectEffect(tabId: number, token: string | null, mark?: 
     }, { pending: () => since === undefined ? 0 : pendingRequests(networkRingFor(tabId)?.entries ?? [], since, startUrl) });
     mark?.("settle");
 
-    const pageUrl = since === undefined ? "" : await chrome.tabs.get(tabId).then(tab => tab.url ?? "", () => "");
-    const report = await withDocumentChange(tabId, token, settled, startUrl, pageUrl);
-
     const rootsAt = Date.now();
-    const roots = await callPage(tabId, (t: string) => window.__sideagent?.effect?.roots?.(t) ?? null, [token]).catch(() => null);
+    const downloadsPending = since === undefined ? Promise.resolve<EffectDownload[]>([]) : clickDownloads(tabId, since).catch(() => []);
+    const [pageUrl, finishReply] = await Promise.all([
+      since === undefined ? Promise.resolve("") : chrome.tabs.get(tabId).then(tab => tab.url ?? "", () => ""),
+      callPage(tabId, (t: string) => window.__sideagent?.effect?.finish?.(t) ?? null, [token]).then(
+        value => ({ ok: true as const, value }),
+        () => ({ ok: false as const, value: null }),
+      ),
+    ]);
+    finishedInPage = finishReply.ok;
+
+    const replaced = settled !== undefined && (!finishReply.ok || finishReply.value === null);
+    const report = await withDocumentChange(tabId, token, settled, startUrl, pageUrl, replaced);
+    const roots = finishReply.value?.roots ?? null;
+    const downloads = await downloadsPending;
     const sent = since === undefined ? [] : [
       ...requestEvidence(networkRingFor(tabId)?.entries ?? [], since, Date.now(), pageUrl),
-      ...downloadEvidence(await clickDownloads(tabId, since).catch(() => []), pageUrl),
+      ...downloadEvidence(downloads, pageUrl),
     ];
 
     const final = !sent.length ? report : { ...(report ?? EMPTY_EFFECT_REPORT), changed: true, evidence: [...(report ?? EMPTY_EFFECT_REPORT).evidence, ...sent] };
@@ -107,18 +129,19 @@ export async function collectEffect(tabId: number, token: string | null, mark?: 
     effectStarts.delete(token);
     effectDocuments.delete(token);
 
-    try {
-      await callPage(tabId, (t: string) => window.__sideagent?.effect?.end(t), [token]);
-    } catch {
+    if (!finishedInPage) {
+      try {
+        await callPage(tabId, (t: string) => window.__sideagent?.effect?.end(t), [token]);
+      } catch {
+      }
     }
   }
 }
 
 const withoutHash = (url: string) => url.split("#")[0];
 
-async function withDocumentChange(tabId: number, token: string, report: EffectReport | undefined, startUrl: string, pageUrl: string): Promise<EffectReport | undefined> {
+async function withDocumentChange(tabId: number, token: string, report: EffectReport | undefined, startUrl: string, pageUrl: string, replaced: boolean): Promise<EffectReport | undefined> {
   const moved = !!startUrl && !!pageUrl && withoutHash(startUrl) !== withoutHash(pageUrl);
-  const replaced = report !== undefined && await callPage(tabId, (t: string) => window.__sideagent?.effect?.diff?.(t) ?? null, [token]).then(r => r === null, () => true);
 
   if (!moved && !replaced) return report;
   const base = report ?? EMPTY_EFFECT_REPORT;
@@ -153,8 +176,13 @@ export async function beginWatch(tabId: number): Promise<string | null> {
   const token = crypto.randomUUID();
 
   try {
-    await ensureEffectScript(tabId);
-    const ack = await callPage(tabId, (t: string) => window.__sideagent?.effect?.watch?.(t), [token]);
+    const runWatch = () => callPage(tabId, (t: string) => window.__sideagent?.effect?.watch?.(t) ?? null, [token]);
+    let ack = await runWatch();
+
+    if (ack === null) {
+      await ensureEffectScript(tabId);
+      ack = await runWatch();
+    }
 
     return ack?.ok ? token : null;
   } catch {
@@ -169,6 +197,7 @@ export function endWatch(tabId: number, token: string): void {
 export async function watchChangesAfter(tabId: number, sessionKey: string, token: string, extraMs: number): Promise<PageAppeared | undefined> {
   const started = Date.now();
   let changed: Roots | null;
+  let cleaned = false;
 
   try {
     for (;;) {
@@ -177,9 +206,12 @@ export async function watchChangesAfter(tabId: number, sessionKey: string, token
       if (quiet === null || quiet >= WATCH_QUIET_MS || Date.now() - started >= WATCH_MAX_MS) break;
       await new Promise(resolve => setTimeout(resolve, WATCH_POLL_MS));
     }
-    changed = await callPage(tabId, (t: string) => window.__sideagent?.effect?.roots?.(t) ?? null, [token]).catch(() => null);
+    changed = await callPage(tabId, (t: string) => window.__sideagent?.effect?.finishWatch?.(t) ?? null, [token]).then(
+      roots => { cleaned = true; return roots; },
+      () => null,
+    );
   } finally {
-    endWatch(tabId, token);
+    if (!cleaned) endWatch(tabId, token);
   }
 
   return await finishAppeared(tabId, sessionKey, changed, started, extraMs, "watch");

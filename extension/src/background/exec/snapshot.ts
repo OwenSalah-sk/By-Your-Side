@@ -11,7 +11,7 @@ import { sendCommand } from "../debugger.js";
 import { LEAD_SESSION_ID } from "../../../../shared/protocol.js";
 import { resolveReadableTab } from "../state.js";
 import { oneLine } from "../util.js";
-import { axTreeToText, enclosingItem, itemTextOf, itemTexts, RANGE_INPUT_ROLES, repeatedItems, type AxNodeLite, type RepeatedItems } from "../axtree.js";
+import { axTreeToText, enclosingItem, itemTextOf, RANGE_INPUT_ROLES, repeatedItems, repeatedItemsAndTexts, type AxNodeLite, type RepeatedItems } from "../axtree.js";
 import type { InputRangeReadout } from "../../../../shared/page-readout.js";
 import { readInputRange } from "../../shared/range-input.js";
 import { addAxRefs, clearAxSnapshot, recordAxSnapshot } from "../axstate.js";
@@ -60,10 +60,9 @@ export async function snapshot(
   if(params.decision&&params.scope==='viewport')throw new Error('DECISION_UNSUPPORTED: 决策观察需要完整控件树，不能退回 viewport DOM 身份。');
 
   const read = (seen: chrome.tabs.Tab) => withObservedDocumentIdentity(tabId, sessionId, async () => {
-    const [result, translation, marks] = await Promise.all([
+    const [result, display] = await Promise.all([
       snapshotTab(tabId, params.scope, params.decision),
-      Promise.resolve().then(() => chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, world: 'ISOLATED', func: readTranslationDisplay })).then(r => r[0]?.result ?? null).catch(() => null),
-      Promise.resolve().then(() => chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, world: 'ISOLATED', func: readMarksDisplay })).then(r => r[0]?.result ?? []).catch(() => []),
+      Promise.resolve().then(() => chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, world: 'ISOLATED', func: readPageDisplay })).then(r => r[0]?.result ?? null).catch(() => null),
     ]);
     const current=await chrome.tabs.get(tabId);
 
@@ -71,9 +70,9 @@ export async function snapshot(
 
     const snapshotValue: SnapshotRead = {...result,tabId};
 
-    if(translation) snapshotValue.translation=translation;
+    if(display?.translation) snapshotValue.translation=display.translation;
 
-    if(marks.length) snapshotValue.marks=marks;
+    if(display?.marks.length) snapshotValue.marks=display.marks;
 
     if(typeof current.url==='string') snapshotValue.url=current.url;
 
@@ -248,14 +247,16 @@ async function readAxPage(tabId: number, decision = false, budget?: number) {
 
   if ((result.nodes ?? []).length === 0) throw new Error("Accessibility.getFullAXTree 返回空树");
   const nodes = withoutSubtrees(result.nodes!, await overlayRead);
+  let contextIdPromise: Promise<number> | undefined;
+  const getContextId = () => (contextIdPromise ??= isolatedReadContext(tabId));
   const [secret, ranges, zeroSize] = await Promise.all([
-    readSecretFields(tabId, nodes),
-    readInputRanges(tabId, nodes),
+    readSecretFields(tabId, nodes, getContextId),
+    readInputRanges(tabId, nodes, getContextId),
     zeroSizeRead,
   ]);
-  const found = repeatedItems(nodes, zeroSize);
+  const { found, items } = repeatedItemsAndTexts(nodes, zeroSize);
 
-  return { nodes, secret, zeroSize, found, ...axTreeToText(nodes, budget, ranges, secret, zeroSize, itemTexts(nodes, found, zeroSize)) };
+  return { nodes, secret, zeroSize, found, ...axTreeToText(nodes, budget, ranges, secret, zeroSize, items) };
 }
 
 const MAX_CHANGED_ROOTS = 12;
@@ -290,8 +291,12 @@ export async function readPageChanges(tabId: number, roots: ReadonlyArray<{ sel:
   }
 
   const list = withoutSubtrees([...nodes.values()], await ownOverlayHosts(tabId));
-  const secret = await readSecretFields(tabId, list);
-  const { entries } = axTreeToText(list, undefined, await readInputRanges(tabId, list), secret);
+  const getContextId = () => Promise.resolve(contextId);
+  const [secret, ranges] = await Promise.all([
+    readSecretFields(tabId, list, getContextId),
+    readInputRanges(tabId, list, getContextId),
+  ]);
+  const { entries } = axTreeToText(list, undefined, ranges, secret);
   const lines = entries.map(line => line.ref !== undefined && inFields.has(line.ref) ? { ...line, inField: true } : line);
   const found = repeatedItems(list);
   const fresh = (freshLines(tabId, lines) ?? []).flatMap(line => line.ref === undefined ? [] : [line.ref]);
@@ -458,7 +463,7 @@ async function readZeroSizeNodes(tabId: number): Promise<Map<number, boolean>> {
 
 const MAX_RANGE_INPUTS = 40;
 
-async function readInputRanges(tabId: number, nodes: readonly AxNodeLite[]): Promise<Map<number, InputRangeReadout>> {
+async function readInputRanges(tabId: number, nodes: readonly AxNodeLite[], getContextId: () => Promise<number> = () => isolatedReadContext(tabId)): Promise<Map<number, InputRangeReadout>> {
   const ranges = new Map<number, InputRangeReadout>();
   const byId = new Map(nodes.map(n => [n.nodeId, n]));
   const insideDateTime = (n: AxNodeLite) => ["InputTime", "Date", "DateTime"].includes(byId.get(n.parentId ?? "")?.role?.value ?? "");
@@ -472,7 +477,7 @@ async function readInputRanges(tabId: number, nodes: readonly AxNodeLite[]): Pro
 
   try {
     await withTimeout((async () => {
-      const executionContextId=await isolatedReadContext(tabId);
+      const executionContextId = await getContextId();
       const resolved = (await Promise.all(ids.map(id => sendCommand<{ object?: { objectId?: string } }>(tabId, "DOM.resolveNode", { backendNodeId: id, objectGroup, executionContextId })
         .then(node => node.object?.objectId ? { id, objectId: node.object.objectId } : null, () => null))))
         .filter((r): r is { id: number; objectId: string } => r !== null);
@@ -498,7 +503,7 @@ async function readInputRanges(tabId: number, nodes: readonly AxNodeLite[]): Pro
 
 const FIELD_ROLES = new Set(["textbox", "searchbox", "spinbutton", "combobox"]);
 
-async function readSecretFields(tabId: number, nodes: readonly AxNodeLite[]): Promise<Set<number>> {
+async function readSecretFields(tabId: number, nodes: readonly AxNodeLite[], getContextId: () => Promise<number> = () => isolatedReadContext(tabId)): Promise<Set<number>> {
   const ids = nodes.flatMap(n => !n.ignored && n.backendDOMNodeId !== undefined && FIELD_ROLES.has(n.role?.value ?? "") ? [n.backendDOMNodeId] : []);
   const secret = new Set(ids);
 
@@ -507,7 +512,7 @@ async function readSecretFields(tabId: number, nodes: readonly AxNodeLite[]): Pr
 
   try {
     await withTimeout((async () => {
-      const executionContextId = await isolatedReadContext(tabId);
+      const executionContextId = await getContextId();
       const resolved = (await Promise.all(ids.map(id => sendCommand<{ object?: { objectId?: string } }>(tabId, "DOM.resolveNode", { backendNodeId: id, objectGroup, executionContextId })
         .then(node => node.object?.objectId ? { id, objectId: node.object.objectId } : null, () => null))))
         .filter((r): r is { id: number; objectId: string } => r !== null);
@@ -596,36 +601,49 @@ async function domSnapshot(tabId: number, scope: "full_page" | "viewport"): Prom
 function readDecisionViewport():{x:number;y:number;width:number;height:number;text:string}{
  const pieces:string[]=[];let size=0,count=0;
  const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+ const range=document.createRange();
+ const visibleParent=new Map<Element,boolean>();
+ const isParentVisible=(parent:Element):boolean=>{
+  const cached=visibleParent.get(parent);
+  if(cached!==undefined)return cached;
+  let ok=true;
+  if(parent.closest('script,style,noscript,template,[aria-hidden="true"],[inert],[data-sideagent-overlay],[data-sideagent-ask]'))ok=false;
+  else if(parent.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})===false)ok=false;
+  else{
+   const style=getComputedStyle(parent);
+   if(style.visibility==='hidden'||style.display==='none'||style.opacity==='0')ok=false;
+  }
+  visibleParent.set(parent,ok);
+  return ok;
+ };
 
  while(walker.nextNode()&&count++<3000&&size<6000){
   const node=walker.currentNode,parent=node.parentElement,text=node.textContent?.trim();
 
-  if(!parent||!text||parent.closest('script,style,noscript,template,[aria-hidden="true"],[inert],[data-sideagent-overlay],[data-sideagent-ask]'))continue;
+  if(!parent||!text||!isParentVisible(parent))continue;
+  range.selectNodeContents(node);
 
-  if(parent.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})===false)continue;
-  const style=getComputedStyle(parent);
-
-if(style.visibility==='hidden'||style.display==='none'||style.opacity==='0')continue;
-  const range=document.createRange();range.selectNodeContents(node);
-
-  if(!Array.from(range.getClientRects()).some(r=>r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth))continue;
+  let inView=false;
+  const rects=range.getClientRects();
+  for(let i=0;i<rects.length;i++){
+   const r=rects[i]!;
+   if(r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth){inView=true;break;}
+  }
+  if(!inView)continue;
   pieces.push(text);size+=text.length;
  }
 
  return {x:scrollX,y:scrollY,width:innerWidth,height:innerHeight,text:pieces.join('\n').slice(0,6000)};
 }
 
-function readMarksDisplay():HostDrawnMark[] {
-  return window.__sideagent?.marksState?.() ?? [];
-}
-
-function readTranslationDisplay():TranslationDisplayState|null {
+function readPageDisplay():{translation:TranslationDisplayState|null;marks:HostDrawnMark[]} {
+  const marks = window.__sideagent?.marksState?.() ?? [];
   type Block={element:HTMLElement;output?:HTMLElement;segments:Array<{node:Text;original:string;translation?:string}>};
 
   const state=(globalThis as typeof globalThis & {__bysTranslation?:{token:string;url:string;mode:'bilingual'|'translated';fontFamily:'original'|'songti';blocks:Map<HTMLElement,Block>}}).__bysTranslation;
   const url=new URL(location.href);url.hash='';
 
-  if(!state||state.url!==url.href)return null;
+  if(!state||state.url!==url.href)return {translation:null,marks};
   const blocks=[...state.blocks.values()].filter(b=>b.segments.every(s=>s.translation!==undefined));
 
   const displayValid=blocks.length>0&&blocks.every(b=>{
@@ -642,5 +660,5 @@ function readTranslationDisplay():TranslationDisplayState|null {
     return state.fontFamily!=='songti'||/Songti SC|STSong|SimSun/.test(style.fontFamily);
   });
 
-  return {document:state.token,mode:state.mode,fontFamily:state.fontFamily,translated:blocks.length,displayValid};
+  return {translation:{document:state.token,mode:state.mode,fontFamily:state.fontFamily,translated:blocks.length,displayValid},marks};
 }

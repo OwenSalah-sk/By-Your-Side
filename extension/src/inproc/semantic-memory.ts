@@ -1,5 +1,5 @@
 import { env, pipeline, type FeatureExtractionPipeline } from "@huggingface/transformers";
-import { IndexedDBStorage, Memory, type StorageAdapter } from "rememori";
+import { IndexedDBStorage, Memory, type MemoryRecord, type StorageAdapter } from "rememori";
 import { BackgroundSemanticIndex, type MemoryQuery, type SemanticDocument, type SemanticMemoryHit, type SemanticMemoryIndex } from "@sideagent/agent/browser-core";
 import type { MemoryEntry } from "../../../shared/memory.js";
 import type { TaskHistoryEntry } from "../../../shared/task-history.js";
@@ -18,11 +18,20 @@ async function within<T>(promise: Promise<T>): Promise<T> {
   finally { if (timer !== undefined) clearTimeout(timer); }
 }
 
+function recordMeta(record: MemoryRecord): { key: string; fingerprint: string } | null {
+  const { kind, memoryId, fingerprint } = record.meta;
+  if ((kind !== "memory" && kind !== "task") || typeof memoryId !== "string" || typeof fingerprint !== "string") return null;
+  return { key: `${kind}:${memoryId}`, fingerprint };
+}
+
 export class BrowserSemanticMemory implements SemanticMemoryIndex {
   private engine: Promise<Memory> | null = null;
   private extractor: { phase: "cold" } | { phase: "loading" | "ready"; model: Promise<FeatureExtractionPipeline> } = { phase: "cold" };
   private readonly background: BackgroundSemanticIndex;
   private canWrite: () => boolean;
+  private readonly indexed = new Map<string, { recordId: string; fingerprint: string }>();
+  private readonly recordKeys = new Map<string, string>();
+  private readonly orphans = new Set<string>();
 
   constructor(private readonly readOnly: () => boolean = () => false) {
     this.canWrite = () => !this.readOnly();
@@ -31,6 +40,38 @@ export class BrowserSemanticMemory implements SemanticMemoryIndex {
       replace: (documents, canWrite) => this.replace(documents, canWrite),
       recall: query => this.recall(query),
     }, readOnly);
+  }
+
+  private trackRecords(records: readonly MemoryRecord[]): void {
+    this.indexed.clear();
+    this.recordKeys.clear();
+    this.orphans.clear();
+    for (const record of records) {
+      const parsed = recordMeta(record);
+      if (!parsed || this.indexed.has(parsed.key)) { this.orphans.add(record.id); continue; }
+      this.indexed.set(parsed.key, { recordId: record.id, fingerprint: parsed.fingerprint });
+      this.recordKeys.set(record.id, parsed.key);
+    }
+  }
+
+  private trackAppend(record: MemoryRecord): void {
+    const parsed = recordMeta(record);
+    if (!parsed) { this.orphans.add(record.id); return; }
+    const previous = this.indexed.get(parsed.key);
+    if (previous && previous.recordId !== record.id) {
+      this.recordKeys.delete(previous.recordId);
+      this.orphans.add(previous.recordId);
+    }
+    this.indexed.set(parsed.key, { recordId: record.id, fingerprint: parsed.fingerprint });
+    this.recordKeys.set(record.id, parsed.key);
+  }
+
+  private trackTombstone(id: string): void {
+    this.orphans.delete(id);
+    const key = this.recordKeys.get(id);
+    if (!key) return;
+    this.recordKeys.delete(id);
+    if (this.indexed.get(key)?.recordId === id) this.indexed.delete(key);
   }
 
   private model(): Promise<FeatureExtractionPipeline> {
@@ -61,10 +102,15 @@ export class BrowserSemanticMemory implements SemanticMemoryIndex {
     if (!this.engine) {
       const underlying = new IndexedDBStorage("sideagent-semantic-v2");
       const storage: StorageAdapter = {
-        load: () => underlying.load(), close: () => underlying.close(),
-        append: async record => { this.assertWritable(); await underlying.append(record); },
-        tombstone: async id => { this.assertWritable(); await underlying.tombstone(id); },
-        compact: async records => { this.assertWritable(); await underlying.compact(records); },
+        load: async () => {
+          const records = await underlying.load();
+          this.trackRecords(records);
+          return records;
+        },
+        close: () => underlying.close(),
+        append: async record => { this.assertWritable(); await underlying.append(record); this.trackAppend(record); },
+        tombstone: async id => { this.assertWritable(); await underlying.tombstone(id); this.trackTombstone(id); },
+        compact: async records => { this.assertWritable(); await underlying.compact(records); this.trackRecords(records); },
       };
       this.engine = Memory.open("idb://sideagent-semantic-v2", {
         storage, extractor: false, minSimilarity: MIN_SIMILARITY,
@@ -78,8 +124,17 @@ export class BrowserSemanticMemory implements SemanticMemoryIndex {
     this.canWrite = canWrite;
     const engine = await this.open();
     this.assertWritable();
-    await engine.prune({ olderThan: Date.now() + 1 });
-    for (const document of documents) {
+    const wanted = new Map(documents.map(doc => [`${doc.kind}:${doc.id}`, doc]));
+    const staleIds = [...this.orphans];
+    for (const [key, entry] of this.indexed) {
+      if (wanted.get(key)?.fingerprint !== entry.fingerprint) staleIds.push(entry.recordId);
+    }
+    for (const id of staleIds) {
+      this.assertWritable();
+      await engine.forget(id);
+    }
+    for (const document of wanted.values()) {
+      if (this.indexed.get(`${document.kind}:${document.id}`)?.fingerprint === document.fingerprint) continue;
       this.assertWritable();
       await engine.remember(`passage: ${document.text}`, {
         createdAt: document.createdAt,

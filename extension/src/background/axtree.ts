@@ -354,6 +354,17 @@ export interface RepeatedItems {
   items: Set<number>;
 }
 
+function isControlOrEditable(node: AxNodeLite, role: string): boolean {
+  return CONTROL_ROLES.has(role) || node.properties?.some(p => p.name === "editable") === true;
+}
+
+function ownStaticText(node: AxNodeLite, zeroSize: ReadonlyMap<number, boolean>): string {
+  if ((node.role?.value ?? "") !== "StaticText" || node.ignored) return "";
+  if (node.backendDOMNodeId !== undefined && zeroSize.get(node.backendDOMNodeId) === false) return "";
+
+  return String(node.name?.value ?? "").replace(/\s+/g, " ").trim();
+}
+
 function scanItem(byId: ReadonlyMap<string, AxNodeLite>, item: AxNodeLite, skip: AxNodeLite | undefined, zeroSize: ReadonlyMap<number, boolean>): string | null {
   let best = "";
   const todo = [item];
@@ -363,13 +374,10 @@ function scanItem(byId: ReadonlyMap<string, AxNodeLite>, item: AxNodeLite, skip:
     const node = todo.pop()!;
     const role = node.role?.value ?? "";
 
-    if (node === skip || (node !== item && (CONTROL_ROLES.has(role) || node.properties?.some(p => p.name === "editable")))) continue;
+    if (node === skip || (node !== item && isControlOrEditable(node, role))) continue;
+    const words = ownStaticText(node, zeroSize);
 
-    if (role === "StaticText" && !node.ignored && !(node.backendDOMNodeId !== undefined && zeroSize.get(node.backendDOMNodeId) === false)) {
-      const words = String(node.name?.value ?? "").replace(/\s+/g, " ").trim();
-
-      if (words.length > best.length) best = words;
-    }
+    if (words.length > best.length) best = words;
 
     for (const id of node.childIds ?? []) { const child = byId.get(id); if (child) todo.push(child); }
   }
@@ -377,131 +385,400 @@ function scanItem(byId: ReadonlyMap<string, AxNodeLite>, item: AxNodeLite, skip:
   return best;
 }
 
-export function repeatedItems(nodes: readonly AxNodeLite[], zeroSize: ReadonlyMap<number, boolean> = new Map()): RepeatedItems {
-  const byId = new Map<string, AxNodeLite>();
+interface TreeIndex {
+  nodes: readonly AxNodeLite[];
+  byId: Map<string, number>;
+  parentIdx: Int32Array;
+  tin: Int32Array;
+  tout: Int32Array;
+  depth: Int32Array;
+  tinToIdx: Int32Array;
+  tinCount: number;
+  hasCycleOrDag: boolean;
+}
 
-  for (const n of nodes) byId.set(n.nodeId, n);
-  const order = new Map<string, number>();
-  const depth = new Map<string, number>();
-  const stack: Array<[AxNodeLite, number]> = nodes.filter(n => !n.parentId || !byId.has(n.parentId)).reverse().map(n => [n, 0]);
+function buildTreeIndex(nodes: readonly AxNodeLite[]): TreeIndex {
+  const n = nodes.length;
+  const byId = new Map<string, number>();
 
-  while (stack.length) {
-    const [node, d] = stack.pop()!;
+  for (let i = 0; i < n; i++) byId.set(nodes[i]!.nodeId, i);
+  const parentIdx = new Int32Array(n).fill(-1);
+  const tin = new Int32Array(n).fill(-1);
+  const tout = new Int32Array(n);
+  const depth = new Int32Array(n);
+  const tinToIdx = new Int32Array(n);
 
-    if (order.has(node.nodeId)) continue;
-    order.set(node.nodeId, order.size);
-    depth.set(node.nodeId, d);
-    const kids = node.childIds ?? [];
+  for (let i = 0; i < n; i++) {
+    const pid = nodes[i]!.parentId;
 
-    for (let i = kids.length - 1; i >= 0; i--) {
-      const child = byId.get(kids[i]!);
+    if (pid !== undefined) {
+      const p = byId.get(pid);
 
-      if (child) stack.push([child, d + 1]);
+      if (p !== undefined) parentIdx[i] = p;
     }
   }
 
-  const groups = new Map<string, AxNodeLite[]>();
+  let hasCycleOrDag = false;
+  let timer = 0;
+  const stackNode: number[] = [];
+  const stackDepth: number[] = [];
 
-  for (const n of nodes) {
+  for (let i = n - 1; i >= 0; i--) {
+    if (parentIdx[i] === -1) { stackNode.push(i); stackDepth.push(0); }
+  }
+
+  while (stackNode.length) {
+    const raw = stackNode.pop()!;
+
+    if (raw < 0) { tout[~raw] = timer; continue; }
+    const d = stackDepth.pop()!;
+
+    if (tin[raw] !== -1) { hasCycleOrDag = true; continue; }
+    tin[raw] = timer;
+    tinToIdx[timer++] = raw;
+    depth[raw] = d;
+    stackNode.push(~raw);
+    const kids = nodes[raw]!.childIds;
+
+    if (kids) {
+      for (let i = kids.length - 1; i >= 0; i--) {
+        const c = byId.get(kids[i]!);
+
+        if (c !== undefined) { stackNode.push(c); stackDepth.push(d + 1); }
+      }
+    }
+  }
+
+  return { nodes, byId, parentIdx, tin, tout, depth, tinToIdx, tinCount: timer, hasCycleOrDag };
+}
+
+function createFastScanner(index: TreeIndex, zeroSize: ReadonlyMap<number, boolean>): (itemIdx: number, skipIdx: number) => string | null {
+  const { nodes, byId, tin, tout, hasCycleOrDag } = index;
+
+  if (hasCycleOrDag) {
+    const byIdNode = new Map<string, AxNodeLite>();
+
+    for (let i = 0; i < nodes.length; i++) byIdNode.set(nodes[i]!.nodeId, nodes[i]!);
+
+    return (itemIdx, skipIdx) => scanItem(byIdNode, nodes[itemIdx]!, skipIdx >= 0 ? nodes[skipIdx] : undefined, zeroSize);
+  }
+
+  const n = nodes.length;
+  const subCount = new Int32Array(n);
+  const subBest = new Array<string>(n);
+  const frame: number[] = [];
+
+  const subScan = (startIdx: number): void => {
+    if (subCount[startIdx] !== 0) return;
+    frame.push(startIdx);
+
+    while (frame.length) {
+      const raw = frame.pop()!;
+
+      if (raw < 0) {
+        const idx = ~raw;
+        const node = nodes[idx]!;
+        let count = 1;
+        let best = ownStaticText(node, zeroSize);
+        const kids = node.childIds;
+
+        if (kids) {
+          for (let i = kids.length - 1; i >= 0; i--) {
+            const c = byId.get(kids[i]!);
+
+            if (c === undefined) continue;
+            count += subCount[c]!;
+
+            if (count > MAX_ITEM_NODES) { count = MAX_ITEM_NODES + 1; best = ""; break; }
+            const cb = subBest[c]!;
+
+            if (cb.length > best.length) best = cb;
+          }
+        }
+
+        subCount[idx] = count;
+        subBest[idx] = best;
+        continue;
+      }
+
+      if (subCount[raw] !== 0) continue;
+      const node = nodes[raw]!;
+
+      if (isControlOrEditable(node, node.role?.value ?? "")) { subCount[raw] = 1; subBest[raw] = ""; continue; }
+      const kids = node.childIds;
+
+      if (!kids || kids.length === 0) { subCount[raw] = 1; subBest[raw] = ownStaticText(node, zeroSize); continue; }
+      frame.push(~raw);
+
+      for (let i = 0; i < kids.length; i++) {
+        const c = byId.get(kids[i]!);
+
+        if (c !== undefined && subCount[c] === 0) frame.push(c);
+      }
+    }
+  };
+
+  const todo: number[] = [];
+
+  return (itemIdx: number, skipIdx: number): string | null => {
+    const rt = tin[itemIdx]!;
+
+    if (rt === -1) return "";
+    const re = tout[itemIdx]!;
+    const st = skipIdx >= 0 ? tin[skipIdx]! : -1;
+    const skipInside = st >= rt && st < re;
+
+    if (!skipInside) {
+      const item = nodes[itemIdx]!;
+      let count = 1;
+      let best = ownStaticText(item, zeroSize);
+      const kids = item.childIds;
+
+      if (kids) {
+        for (let i = kids.length - 1; i >= 0; i--) {
+          const c = byId.get(kids[i]!);
+
+          if (c === undefined) continue;
+
+          if (subCount[c] === 0) subScan(c);
+          count += subCount[c]!;
+
+          if (count > MAX_ITEM_NODES) return null;
+          const cb = subBest[c]!;
+
+          if (cb.length > best.length) best = cb;
+        }
+      }
+
+      return best;
+    }
+
+    let count = 0;
+    let best = "";
+    todo.length = 0;
+    todo.push(itemIdx);
+
+    while (todo.length) {
+      const idx = todo.pop()!;
+
+      if (idx === skipIdx) {
+        count += 1;
+
+        if (count > MAX_ITEM_NODES) return null;
+        continue;
+      }
+
+      if (idx !== itemIdx) {
+        const nt = tin[idx]!, ne = tout[idx]!;
+
+        if (!(st >= nt && st < ne)) {
+          if (subCount[idx] === 0) subScan(idx);
+          count += subCount[idx]!;
+
+          if (count > MAX_ITEM_NODES) return null;
+          const cb = subBest[idx]!;
+
+          if (cb.length > best.length) best = cb;
+          continue;
+        }
+      }
+
+      const node = nodes[idx]!;
+      count += 1;
+
+      if (count > MAX_ITEM_NODES) return null;
+
+      if (idx !== itemIdx && isControlOrEditable(node, node.role?.value ?? "")) continue;
+      const words = ownStaticText(node, zeroSize);
+
+      if (words.length > best.length) best = words;
+      const kids = node.childIds;
+
+      if (kids) {
+        for (let i = 0; i < kids.length; i++) {
+          const c = byId.get(kids[i]!);
+
+          if (c !== undefined) todo.push(c);
+        }
+      }
+    }
+
+    return best;
+  };
+}
+
+function hasOtherInRange(sorted: readonly number[], lo: number, hi: number, exclude: number): boolean {
+  let l = 0, r = sorted.length;
+
+  while (l < r) {
+    const mid = (l + r) >>> 1;
+
+    if (sorted[mid]! < lo) l = mid + 1; else r = mid;
+  }
+
+  for (let i = l; i < sorted.length && sorted[i]! < hi; i++) {
+    if (sorted[i] !== exclude) return true;
+  }
+
+  return false;
+}
+
+export function repeatedItems(nodes: readonly AxNodeLite[], zeroSize: ReadonlyMap<number, boolean> = new Map()): RepeatedItems {
+  const index = buildTreeIndex(nodes);
+
+  return computeRepeatedItems(index, createFastScanner(index, zeroSize));
+}
+
+export function repeatedItemsAndTexts(nodes: readonly AxNodeLite[], zeroSize: ReadonlyMap<number, boolean> = new Map()): { found: RepeatedItems; items: Map<number, ItemNote> } {
+  const index = buildTreeIndex(nodes);
+  const scan = createFastScanner(index, zeroSize);
+  const found = computeRepeatedItems(index, scan);
+
+  return { found, items: computeItemTexts(index, scan, found) };
+}
+
+function computeRepeatedItems(index: TreeIndex, scan: (itemIdx: number, skipIdx: number) => string | null): RepeatedItems {
+  const { nodes, byId, parentIdx, tin: order, depth } = index;
+  const groups = new Map<string, number[]>();
+
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i]!;
     const role = n.role?.value ?? "";
     const name = String(n.name?.value ?? "").trim();
 
-    if (n.ignored || n.backendDOMNodeId === undefined || !name || !REF_ROLES.has(role) || !order.has(n.nodeId)) continue;
+    if (n.ignored || n.backendDOMNodeId === undefined || !name || !REF_ROLES.has(role) || order[i] === -1) continue;
     const key = `${role}\u0000${name}`;
     const group = groups.get(key);
 
-    if (group) group.push(n); else groups.set(key, [n]);
+    if (group) group.push(i); else groups.set(key, [i]);
   }
 
-  const parentOf = (n: AxNodeLite) => n.parentId ? byId.get(n.parentId) : undefined;
-  const up = (n: AxNodeLite, steps: number): AxNodeLite | undefined => {
-    let at: AxNodeLite | undefined = n;
+  const up = (idx: number, steps: number): number => {
+    let at = idx;
 
-    for (let i = 0; i < steps && at; i++) at = parentOf(at);
+    for (let i = 0; i < steps && at >= 0; i++) at = parentIdx[at]!;
 
     return at;
   };
-  const meet = (a: AxNodeLite, b: AxNodeLite): number => {
-    const da = depth.get(a.nodeId)!, db = depth.get(b.nodeId)!;
+  const meet = (a: number, b: number): number => {
+    const da = depth[a]!, db = depth[b]!;
     let x = da > db ? up(a, da - db) : a;
     let y = db > da ? up(b, db - da) : b;
 
-    while (x && y && x !== y) { x = parentOf(x); y = parentOf(y); }
+    while (x >= 0 && y >= 0 && x !== y) { x = parentIdx[x]!; y = parentIdx[y]!; }
 
-    return x && x === y ? depth.get(x.nodeId)! : -1;
+    return x >= 0 && x === y ? depth[x]! : -1;
   };
-  const verdict = new Map<string, boolean>();
+  const verdict = new Int8Array(nodes.length);
   const found: RepeatedItems = { byRef: new Map(), items: new Set() };
 
   for (const group of groups.values()) {
     if (group.length < 2 || group.length > MAX_TWINS) continue;
-    group.sort((a, b) => order.get(a.nodeId)! - order.get(b.nodeId)!);
+    group.sort((a, b) => order[a]! - order[b]!);
 
-    const reach = group.map((n, i) => {
-      const shared = Math.max(i > 0 ? meet(n, group[i - 1]!) : -1, i + 1 < group.length ? meet(n, group[i + 1]!) : -1);
+    const reach = new Int32Array(group.length);
+    let start = 0x7fffffff;
 
-      return shared < 0 ? 0 : depth.get(n.nodeId)! - shared - 1;
-    });
-    const usable = reach.filter(steps => steps > 0);
+    for (let i = 0; i < group.length; i++) {
+      const idx = group[i]!;
+      const shared = Math.max(i > 0 ? meet(idx, group[i - 1]!) : -1, i + 1 < group.length ? meet(idx, group[i + 1]!) : -1);
+      const r = shared < 0 ? 0 : depth[idx]! - shared - 1;
+      reach[i] = r;
 
-    if (!usable.length) continue;
-    const start = Math.min(...usable);
-    const members: Array<{ n: AxNodeLite; item: AxNodeLite; steps: number }> = [];
+      if (r > 0 && r < start) start = r;
+    }
 
-    group.forEach((n, i) => {
-      for (let steps = start; steps <= reach[i]!; steps++) {
-        const item = up(n, steps);
+    if (start === 0x7fffffff) continue;
+    const members: Array<{ idx: number; itemIdx: number; steps: number; chain: number[] }> = [];
 
-        if (!item || item.backendDOMNodeId === undefined) return;
+    for (let i = 0; i < group.length; i++) {
+      const maxSteps = reach[i]!;
 
-        if (!verdict.has(item.nodeId)) verdict.set(item.nodeId, !!scanItem(byId, item, undefined, zeroSize));
+      if (maxSteps < start) continue;
+      const idx = group[i]!;
+      const chain: number[] = [idx];
 
-        if (!verdict.get(item.nodeId)) continue;
-        members.push({ n, item, steps });
+      for (let step = 1; step <= maxSteps; step++) {
+        const next = parentIdx[chain[step - 1]!]!;
 
-        return;
+        if (next < 0) break;
+        chain.push(next);
       }
-    });
 
-    const textAt = (m: { n: AxNodeLite }, k: number) => {
-      const at = up(m.n, k);
+      for (let steps = start; steps <= maxSteps; steps++) {
+        const itemIdx = chain[steps];
 
-      return (at ? scanItem(byId, at, m.n, zeroSize) : null) ?? "";
+        if (itemIdx === undefined || nodes[itemIdx]!.backendDOMNodeId === undefined) break;
+
+        if (verdict[itemIdx] === 0) verdict[itemIdx] = scan(itemIdx, -1) ? 1 : -1;
+
+        if (verdict[itemIdx] !== 1) continue;
+        members.push({ idx, itemIdx, steps, chain });
+        break;
+      }
+    }
+
+    const othersHaveText = (m: { chain: number[] }, k: number) => {
+      const atIdx = m.chain[k], viaIdx = m.chain[k - 1];
+
+      if (atIdx === undefined) return false;
+      const kids = nodes[atIdx]!.childIds;
+
+      if (!kids) return false;
+
+      for (let i = 0; i < kids.length; i++) {
+        const c = byId.get(kids[i]!);
+
+        if (c === undefined || c === viaIdx) continue;
+
+        if (scan(c, -1)) return true;
+      }
+
+      return false;
     };
-    const othersHaveText = (m: { n: AxNodeLite }, k: number) => {
-      const at = up(m.n, k), via = up(m.n, k - 1);
+    const textByLevel: string[][] = new Array(members.length);
+    const levelCounts: Array<Map<string, number>> = [];
 
-      return !!at && (at.childIds ?? []).some(id => {
-        const child = byId.get(id);
+    for (let j = 0; j < members.length; j++) {
+      const m = members[j]!;
+      const texts = new Array<string>(m.steps);
 
-        if (!child || child === via) return false;
-        return !!scanItem(byId, child, undefined, zeroSize);
-      });
-    };
-    const from = new Map<AxNodeLite, number>();
-    const textByLevel = members.map(m => Array.from({ length: m.steps }, (_, i) => textAt(m, i + 1)));
+      for (let i = 0; i < m.steps; i++) {
+        const atIdx = m.chain[i + 1];
+        const text = (atIdx !== undefined ? scan(atIdx, m.idx) : null) ?? "";
+        texts[i] = text;
 
-    members.forEach((m, j) => {
+        if (!text) continue;
+        let counts = levelCounts[i];
+
+        if (!counts) { counts = new Map(); levelCounts[i] = counts; }
+        counts.set(text, (counts.get(text) ?? 0) + 1);
+      }
+
+      textByLevel[j] = texts;
+    }
+
+    for (let j = 0; j < members.length; j++) {
+      const m = members[j]!;
       let lowest = 0;
+      let chosen = 1;
 
       for (let k = 1; k <= m.steps; k++) {
         const text = textByLevel[j]![k - 1]!;
 
         if (!text) continue;
         lowest ||= k;
-        const shared = members.some((other, o) => o !== j && textByLevel[o]![k - 1] === text);
 
-        if (!shared) { from.set(m.n, k); return; }
+        if ((levelCounts[k - 1]?.get(text) ?? 0) <= 1) { chosen = k; break; }
 
-        if (k === m.steps) { from.set(m.n, lowest); return; }
+        if (k === m.steps) { chosen = lowest; break; }
 
-        if (othersHaveText(m, k + 1)) { from.set(m.n, -1); return; }
+        if (othersHaveText(m, k + 1)) { chosen = -1; break; }
       }
-    });
 
-    for (const m of members) {
-      found.byRef.set(m.n.backendDOMNodeId!, { item: m.item.backendDOMNodeId!, from: from.get(m.n) ?? 1 });
-      found.items.add(m.item.backendDOMNodeId!);
+      const itemBackend = nodes[m.itemIdx]!.backendDOMNodeId!;
+      found.byRef.set(nodes[m.idx]!.backendDOMNodeId!, { item: itemBackend, from: chosen });
+      found.items.add(itemBackend);
     }
   }
 
@@ -532,30 +809,126 @@ interface ItemNote {
 }
 
 export function itemTexts(nodes: readonly AxNodeLite[], found: RepeatedItems, zeroSize: ReadonlyMap<number, boolean> = new Map()): Map<number, ItemNote> {
-  const byId = new Map<string, AxNodeLite>();
-  const byBackend = new Map<number, AxNodeLite>();
+  if (!found.byRef.size) return new Map();
+  const index = buildTreeIndex(nodes);
 
-  for (const n of nodes) {
-    byId.set(n.nodeId, n);
+  return computeItemTexts(index, createFastScanner(index, zeroSize), found);
+}
 
-    if (n.backendDOMNodeId !== undefined) byBackend.set(n.backendDOMNodeId, n);
+function computeItemTexts(index: TreeIndex, scan: (itemIdx: number, skipIdx: number) => string | null, found: RepeatedItems): Map<number, ItemNote> {
+  if (!found.byRef.size) return new Map();
+  const { nodes, byId, parentIdx, tin, tout, tinToIdx, tinCount, hasCycleOrDag } = index;
+  const byBackend = new Map<number, number>();
+
+  for (let i = 0; i < nodes.length; i++) {
+    const bid = nodes[i]!.backendDOMNodeId;
+
+    if (bid !== undefined) byBackend.set(bid, i);
+  }
+
+  const wantedKeys = new Set<string>();
+  const targets: Array<{ ref: number; item: number; from: number; topIdx: number; controlIdx: number; key: string }> = [];
+
+  for (const [ref, { item, from }] of found.byRef) {
+    if (from < 0) continue;
+    const topIdx = byBackend.get(item), controlIdx = byBackend.get(ref);
+
+    if (topIdx === undefined || controlIdx === undefined) continue;
+    const control = nodes[controlIdx]!;
+    const role = control.role?.value ?? "";
+
+    if (!CONTROL_ROLES.has(role)) continue;
+    const key = `${role}\u0000${String(control.name?.value ?? "").trim()}`;
+    wantedKeys.add(key);
+    targets.push({ ref, item, from, topIdx, controlIdx, key });
+  }
+
+  if (!targets.length) return new Map();
+  const keyTins = new Map<string, number[]>();
+
+  if (!hasCycleOrDag) {
+    for (let t = 0; t < tinCount; t++) {
+      const n = nodes[tinToIdx[t]!]!;
+
+      if (n.ignored) continue;
+      const role = n.role?.value ?? "";
+
+      if (!CONTROL_ROLES.has(role)) continue;
+      const key = `${role}\u0000${String(n.name?.value ?? "").trim()}`;
+
+      if (!wantedKeys.has(key)) continue;
+      let list = keyTins.get(key);
+
+      if (!list) { list = []; keyTins.set(key, list); }
+      list.push(t);
+    }
   }
 
   const out = new Map<number, ItemNote>();
+  const path: number[] = [];
+  const todo: number[] = [];
 
-  for (const [ref, { item, from }] of found.byRef) {
-    const top = byBackend.get(item), control = byBackend.get(ref);
+  for (const { ref, item, from, topIdx, controlIdx, key } of targets) {
+    path.length = 0;
 
-    if (!top || !control || !CONTROL_ROLES.has(control.role?.value ?? "")) continue;
-    const text = itemTextIn(byId, top, control, from, zeroSize);
+    for (let at = parentIdx[controlIdx]!; at >= 0 && path.length < 64; at = parentIdx[at]!) {
+      path.push(at);
 
-    if (text) out.set(ref, { item, text });
+      if (at === topIdx) break;
+    }
+
+    if (path.at(-1) !== topIdx) continue;
+    const controlTin = tin[controlIdx]!;
+    const sortedKeyTins = keyTins.get(key);
+    let below = "";
+    let chosen = "";
+    let stopped = false;
+
+    for (let i = 0; i < path.length; i++) {
+      const atIdx = path[i]!;
+      let hasTwin = false;
+
+      if (!hasCycleOrDag && controlTin >= 0 && sortedKeyTins && tout[atIdx]! - tin[atIdx]! <= MAX_ITEM_NODES * 4) {
+        hasTwin = hasOtherInRange(sortedKeyTins, tin[atIdx]!, tout[atIdx]!, controlTin);
+      } else {
+        todo.length = 0;
+        todo.push(atIdx);
+
+        for (let seen = 0; todo.length && seen < MAX_ITEM_NODES * 4; seen++) {
+          const curIdx = todo.pop()!;
+          const cur = nodes[curIdx]!;
+
+          if (curIdx !== controlIdx && !cur.ignored && `${cur.role?.value ?? ""}\u0000${String(cur.name?.value ?? "").trim()}` === key) { hasTwin = true; break; }
+          const kids = cur.childIds;
+
+          if (kids) for (let k = 0; k < kids.length; k++) { const c = byId.get(kids[k]!); if (c !== undefined) todo.push(c); }
+        }
+      }
+
+      if (hasTwin) { chosen = below; stopped = true; break; }
+      const text = scan(atIdx, controlIdx);
+
+      if (text === null) { chosen = below; stopped = true; break; }
+
+      if (text && i + 1 >= Math.max(from, 1)) { chosen = text; stopped = true; break; }
+      if (text) below = text;
+    }
+
+    const finalText = stopped ? chosen : below;
+
+    if (finalText) out.set(ref, { item, text: finalText });
   }
 
   return out;
 }
 
-function itemTextIn(byId: ReadonlyMap<string, AxNodeLite>, top: AxNodeLite, control: AxNodeLite, from: number, zeroSize: ReadonlyMap<number, boolean>): string {
+function itemTextIn(
+  byId: ReadonlyMap<string, AxNodeLite>,
+  top: AxNodeLite,
+  control: AxNodeLite,
+  from: number,
+  zeroSize: ReadonlyMap<number, boolean>,
+): string {
   const key = `${control.role?.value ?? ""}\u0000${String(control.name?.value ?? "").trim()}`;
   const twinInside = (root: AxNodeLite) => {
     const todo = [root];

@@ -30,6 +30,16 @@ function readElementsInPage(selector: string, limit: number): ElementsReply {
 
     const total = matches.length;
     const truncated = total > limit;
+    const uniqueIds = new Map<string, boolean>();
+    const isUniqueId = (id: string): boolean => {
+      const cached = uniqueIds.get(id);
+
+      if (cached !== undefined) return cached;
+      const ok = document.querySelectorAll(`#${CSS.escape(id)}`).length === 1;
+      uniqueIds.set(id, ok);
+
+      return ok;
+    };
 
     const elements: ElementSummary[] = Array.from(matches).slice(0, limit).map((element, index) => {
       const tagName = String(element.tagName || "").toLowerCase();
@@ -58,18 +68,24 @@ function readElementsInPage(selector: string, limit: number): ElementsReply {
 
       try {
         const parts: string[] = [];
-        const unique = (path: string) => document.querySelectorAll(path).length === 1 && document.querySelector(path) === element;
+        const unique = (path: string) => {
+          const hit = document.querySelectorAll(path);
+
+          return hit.length === 1 && hit[0] === element;
+        };
 
         for (let node: Element | null = element; node && node !== document.documentElement && !target; node = node.parentElement) {
           const id = node.getAttribute("id");
 
-          if (id && document.querySelectorAll(`#${CSS.escape(id)}`).length === 1) parts.unshift(`#${CSS.escape(id)}`);
+          if (id && isUniqueId(id)) parts.unshift(`#${CSS.escape(id)}`);
           else {
             const parent = node.parentElement;
             parts.unshift(parent ? `${node.tagName.toLowerCase()}:nth-child(${Array.prototype.indexOf.call(parent.children, node) + 1})` : node.tagName.toLowerCase());
           }
 
-          if (unique(parts.join(" > "))) target = `loc=css:${parts.join(" > ")}`;
+          const path = parts.join(" > ");
+
+          if (unique(path)) target = `loc=css:${path}`;
         }
       } catch {
         target = undefined;
