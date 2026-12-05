@@ -32,7 +32,7 @@ const blurComposer = (panel: string) => rp.evaluate(panel, `(() => {
 const toolsInAx = async (panel: string) => {
   const { root } = await rp.cdp.send("DOM.getDocument", { depth: 0 }, panel);
   const shown: string[] = [];
-  for (const selector of ["#attach-btn", "#think-chip", ".voice-start"]) {
+  for (const selector of ["#attach-btn", "#think-chip"]) {
     const { nodeId } = await rp.cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector }, panel);
     if (!nodeId) throw new Error(`工具行里找不到 ${selector}，无障碍检查不能当作通过`);
     const { nodes } = await rp.cdp.send("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false }, panel);
@@ -78,6 +78,11 @@ const view = async (panel: string) => ({ ...await rp.evaluate(panel, `(() => {
       return cs.display !== "none" && cs.visibility !== "hidden" && box.width > 8 && box.height > 8;
     })(),
     starterTitle: document.querySelector("#starter-title")?.textContent ?? "",
+    placeholder: document.querySelector("#input")?.getAttribute("placeholder") ?? "",
+    hiddenWhenNoModel: ["#translate-btn", "#dictate-btn", ".voice-start"].every((sel) => {
+      const el = document.querySelector(sel);
+      return !el || getComputedStyle(el).display === "none";
+    }),
     errorCard: [...document.querySelectorAll(".needs-model-card,.receipt-decision,.msg.error")].some((el) => (el.textContent ?? "").trim().length > 0),
     width: root.clientWidth,
     overflowX: Math.max(root.scrollWidth, document.body.scrollWidth) - root.clientWidth,
@@ -91,6 +96,8 @@ const view = async (panel: string) => ({ ...await rp.evaluate(panel, `(() => {
   composerHeight: number;
   starter: boolean;
   starterTitle: string;
+  placeholder: string;
+  hiddenWhenNoModel: boolean;
   errorCard: boolean;
   width: number;
   overflowX: number;
@@ -112,7 +119,7 @@ try {
   await sleep(100);
   const idle = await view(panel);
   await rp.screenshot(panel, join(out, "01-idle.png"));
-  check("空着没点：加号、模型开关、发送键都看得到、点得到", rowShown(idle) && idle.thinkClickable && idle.sendClickable && idle.inAx.includes("#think-chip") && idle.inAx.includes(".voice-start"), idle);
+  check("空着没点：加号、模型开关、发送键都看得到、点得到，未连模型时隐藏翻译与语音图标", rowShown(idle) && idle.thinkClickable && idle.sendClickable && idle.inAx.includes("#think-chip") && idle.hiddenWhenNoModel && idle.placeholder.includes("连上模型后自动发"), idle);
   check("空着：还看得到先连接模型", idle.starter && idle.starterTitle.includes("先连接"), idle.starterTitle);
 
   await rp.click(panel, "#input");
