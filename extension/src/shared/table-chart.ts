@@ -11,7 +11,17 @@ import {
   type SelectionTable,
 } from "./table-chart-model.js";
 
-export type { SelectionTable } from "./table-chart-model.js";
+export type { ChartViewMode, SelectionTable } from "./table-chart-model.js";
+
+export interface SelectionChartMenu {
+  viewMode(): ChartViewMode;
+  setViewMode(mode: ChartViewMode): void;
+  canSort(): boolean;
+  isSorted(): boolean;
+  toggleSort(): void;
+  exportCsv(): string;
+  copyImage(): Promise<string | null>;
+}
 
 export const CHART_QUESTION = "这张表里的数字说明了什么？用一两句话说。";
 
@@ -30,12 +40,6 @@ const PERIOD_CELL_RE = /^(?:(?:19|20)\d{2}\s*(?:财年|年度|年|Q[1-4])|(?:FY|
 const PLAIN_YEAR_RE = /^(?:19|20)\d{2}$/;
 
 const SUMMARY_ROW_RE = /^(?:合计|总计|小计|汇总|总和|total|subtotal|sum|grand\s+total)(?:[\s（(].*)?$/i; // WHY: hardcode-ok trailing total rows skew component bar scales
-
-const VIEW_LABELS: ReadonlyArray<{ mode: ChartViewMode; label: string }> = [
-  { mode: "bar", label: "柱状" },
-  { mode: "hbar", label: "横向" },
-  { mode: "line", label: "折线" },
-];
 
 function numberOf(cell: string): number | null {
   const trimmed = cell.trim();
@@ -240,12 +244,107 @@ function svgToPngBlob(svgMarkup: string): Promise<Blob | null> {
   });
 }
 
-function flashButtonLabel(button: HTMLButtonElement, temp: string, rest: string): void {
-  button.textContent = temp;
-  setTimeout(() => { if (button.isConnected) button.textContent = rest; }, 1600);
+const MODE_MENU_LABELS: ReadonlyArray<{ mode: ChartViewMode; label: string }> = [
+  { mode: "bar", label: "柱状图" },
+  { mode: "hbar", label: "横向条形图" },
+  { mode: "line", label: "折线图" },
+];
+
+function buildInlineChartMenu(menu: SelectionChartMenu, notify: (text: string) => void): HTMLDetailsElement {
+  const details = document.createElement("details");
+  details.className = "chart-more";
+  const summary = document.createElement("summary");
+  summary.className = "chart-more-btn";
+  summary.setAttribute("aria-label", "更多图表选项");
+  summary.title = "更多图表选项";
+  summary.textContent = "···";
+  const sheet = document.createElement("div");
+  sheet.className = "chart-more-menu";
+  sheet.setAttribute("role", "menu");
+
+  const modeButtons = MODE_MENU_LABELS.map((item) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("role", "menuitemradio");
+    btn.textContent = item.label;
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      menu.setViewMode(item.mode);
+      details.open = false;
+    });
+    return { mode: item.mode, btn };
+  });
+
+  const sortBtn = document.createElement("button");
+  sortBtn.type = "button";
+  sortBtn.setAttribute("role", "menuitemcheckbox");
+  sortBtn.textContent = "按值降序";
+  sortBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    menu.toggleSort();
+    details.open = false;
+  });
+
+  const rule = document.createElement("div");
+  rule.className = "chart-more-rule";
+  rule.setAttribute("role", "separator");
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.setAttribute("role", "menuitem");
+  copyBtn.textContent = "复制图片";
+  copyBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    details.open = false;
+    void menu.copyImage().then((text) => { if (text) notify(text); });
+  });
+
+  const csvBtn = document.createElement("button");
+  csvBtn.type = "button";
+  csvBtn.setAttribute("role", "menuitem");
+  csvBtn.textContent = "导出 CSV";
+  csvBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    details.open = false;
+    notify(menu.exportCsv());
+  });
+
+  sheet.append(...modeButtons.map((item) => item.btn), sortBtn, rule, copyBtn, csvBtn);
+  details.append(summary, sheet);
+
+  const sync = () => {
+    const active = menu.viewMode();
+    for (const item of modeButtons) item.btn.setAttribute("aria-checked", String(item.mode === active));
+    sortBtn.hidden = !menu.canSort();
+    sortBtn.setAttribute("aria-checked", String(menu.isSorted()));
+  };
+
+  const onOutside = (event: PointerEvent) => {
+    if (!event.composedPath().includes(details)) details.open = false;
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape") { details.open = false; summary.focus(); }
+  };
+
+  details.addEventListener("toggle", () => {
+    if (details.open) {
+      sync();
+      document.addEventListener("pointerdown", onOutside, true);
+      details.addEventListener("keydown", onKey);
+    } else {
+      document.removeEventListener("pointerdown", onOutside, true);
+      details.removeEventListener("keydown", onKey);
+    }
+  });
+
+  return details;
 }
 
-export function renderSelectionChart(table: SelectionTable): HTMLElement {
+export function renderSelectionChartWidget(
+  table: SelectionTable,
+  options?: { externalMenu?: boolean },
+): { element: HTMLElement; menu: SelectionChartMenu } {
+  const externalMenu = Boolean(options?.externalMenu);
   const figure = document.createElement("figure");
   figure.className = "chart";
   const head = document.createElement("div");
@@ -253,11 +352,6 @@ export function renderSelectionChart(table: SelectionTable): HTMLElement {
   const tabs = document.createElement("div");
   tabs.className = "seg";
   tabs.hidden = table.series.length < 2;
-  const modes = document.createElement("div");
-  modes.className = "chart-modes";
-  const sortBtn = document.createElement("button");
-  sortBtn.type = "button";
-  sortBtn.className = "chart-sort";
   const plot = document.createElement("div");
   plot.className = "plot";
   plot.setAttribute("role", "img");
@@ -265,22 +359,33 @@ export function renderSelectionChart(table: SelectionTable): HTMLElement {
   footRow.className = "chart-foot";
   const foot = document.createElement("div");
   foot.className = "chart-summary";
-  const actions = document.createElement("div");
-  actions.className = "chart-actions";
-  const csvBtn = document.createElement("button");
-  csvBtn.type = "button";
-  csvBtn.className = "chart-export";
-  csvBtn.textContent = "导出 CSV";
-  const copyImgBtn = document.createElement("button");
-  copyImgBtn.type = "button";
-  copyImgBtn.className = "chart-export";
-  copyImgBtn.textContent = "复制图";
-  actions.append(csvBtn, copyImgBtn);
-  footRow.append(foot, actions);
+  const status = document.createElement("span");
+  status.className = "chart-status";
+  status.setAttribute("role", "status");
+  status.hidden = true;
+  footRow.append(foot, status);
 
   let seriesIndex = 0;
   let viewMode: ChartViewMode = recommendChartMode(table);
   let sortMode: ChartSortMode = "source";
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const syncFoot = () => {
+    footRow.hidden = foot.hidden && status.hidden;
+  };
+
+  const showStatus = (text: string) => {
+    status.textContent = text;
+    status.hidden = false;
+    syncFoot();
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => {
+      if (!status.isConnected) return;
+      status.textContent = "";
+      status.hidden = true;
+      syncFoot();
+    }, 1600);
+  };
 
   const draw = () => {
     const series = table.series[seriesIndex]!;
@@ -291,10 +396,6 @@ export function renderSelectionChart(table: SelectionTable): HTMLElement {
     else renderVerticalBars(plot, table, seriesIndex, activeSort);
 
     for (const [at, tab] of [...tabs.children].entries()) tab.setAttribute("aria-pressed", String(at === seriesIndex));
-    for (const btn of modes.querySelectorAll<HTMLButtonElement>("button")) btn.setAttribute("aria-pressed", String(btn.dataset.mode === viewMode));
-    sortBtn.hidden = viewMode === "line" || table.labels.length < 3;
-    sortBtn.setAttribute("aria-pressed", String(sortMode === "desc"));
-    sortBtn.textContent = sortMode === "desc" ? "已降序" : "按值排序";
 
     const data = orderedSeriesData(table.labels, series, activeSort);
     const summary = summarizeSeries(data);
@@ -306,6 +407,7 @@ export function renderSelectionChart(table: SelectionTable): HTMLElement {
       foot.textContent = `最高 ${hi.label}（${hi.cell}） · 最低 ${lo.label}（${lo.cell}）`;
     } else foot.hidden = true;
 
+    syncFoot();
     plot.setAttribute("aria-label", `${series.name}：${data.map((d) => `${d.label} ${d.cell}`).join("，")}`);
   };
 
@@ -321,63 +423,60 @@ export function renderSelectionChart(table: SelectionTable): HTMLElement {
     tabs.append(tab);
   }
 
-  for (const item of VIEW_LABELS) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.dataset.mode = item.mode;
-    btn.textContent = item.label;
-    btn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      viewMode = item.mode;
+  const menu: SelectionChartMenu = {
+    viewMode: () => viewMode,
+    setViewMode: (next) => {
+      viewMode = next;
       draw();
-    });
-    modes.append(btn);
-  }
+    },
+    canSort: () => viewMode !== "line" && table.labels.length >= 3,
+    isSorted: () => sortMode === "desc",
+    toggleSort: () => {
+      sortMode = sortMode === "desc" ? "source" : "desc";
+      draw();
+    },
+    exportCsv: () => {
+      const csv = `\uFEFF${tableToCsv(table)}`;
+      const safeName = (table.series[seriesIndex]?.name || "chart").replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 32) || "chart";
+      downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `${safeName}.csv`);
+      return "已导出 CSV";
+    },
+    copyImage: async () => {
+      const svgMarkup = renderChartExportSvg(table, seriesIndex, viewMode, sortMode);
 
-  sortBtn.addEventListener("click", (event) => {
-    event.stopPropagation();
-    sortMode = sortMode === "desc" ? "source" : "desc";
-    draw();
-  });
-
-  csvBtn.addEventListener("click", (event) => {
-    event.stopPropagation();
-    const csv = `\uFEFF${tableToCsv(table)}`;
-    const safeName = (table.series[seriesIndex]?.name || "chart").replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 32) || "chart";
-    downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `${safeName}.csv`);
-    flashButtonLabel(csvBtn, "已导出", "导出 CSV");
-  });
-
-  copyImgBtn.addEventListener("click", (event) => {
-    event.stopPropagation();
-    const svgMarkup = renderChartExportSvg(table, seriesIndex, viewMode, sortMode);
-
-    if (!svgMarkup) return;
-    void svgToPngBlob(svgMarkup).then(async (png) => {
+      if (!svgMarkup) return null;
+      const png = await svgToPngBlob(svgMarkup);
       const safeName = (table.series[seriesIndex]?.name || "chart").replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 32) || "chart";
 
       if (png && typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
         try {
           await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
-          flashButtonLabel(copyImgBtn, "已复制", "复制图");
-
-          return;
+          return "已复制图片";
         } catch {  }
       }
 
       if (png) {
         downloadBlob(png, `${safeName}.png`);
-        flashButtonLabel(copyImgBtn, "已存 PNG", "复制图");
-      } else {
-        downloadBlob(new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" }), `${safeName}.svg`);
-        flashButtonLabel(copyImgBtn, "已存 SVG", "复制图");
+        return "已存 PNG";
       }
-    });
-  });
+      downloadBlob(new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" }), `${safeName}.svg`);
+      return "已存 SVG";
+    },
+  };
 
-  head.append(tabs, modes, sortBtn);
+  if (externalMenu) {
+    head.append(tabs);
+    head.hidden = tabs.hidden;
+  } else {
+    head.append(tabs, buildInlineChartMenu(menu, showStatus));
+  }
+
   figure.append(head, plot, footRow);
   requestAnimationFrame(draw);
 
-  return figure;
+  return { element: figure, menu };
+}
+
+export function renderSelectionChart(table: SelectionTable): HTMLElement {
+  return renderSelectionChartWidget(table).element;
 }

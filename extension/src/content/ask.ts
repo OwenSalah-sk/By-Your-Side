@@ -22,7 +22,7 @@ import { renderMarkdownHtml } from '../shared/markdown.js';
 import { ASK_STYLES } from './ask-styles.js';
 import { selectionSurrounding } from './selection-context.js';
 import { createReadAloud } from './read-aloud.js';
-import { CHART_QUESTION, parseSelectionTable, renderSelectionChart } from '../shared/table-chart.js';
+import { CHART_QUESTION, parseSelectionTable, renderSelectionChartWidget, type ChartViewMode, type SelectionChartMenu } from '../shared/table-chart.js';
 import { EVENT_QUESTION, parseSelectionEvent, renderSelectionEvent } from './selection-event.js';
 import { syncColorTone } from '../shared/color-tone.js';
 import { inPageNote, installPageNotes, NOTE_HIGHLIGHT } from './page-notes.js';
@@ -123,6 +123,7 @@ const QUICK_QUESTIONS = PROMPTS.filter(prompt => ['example', 'why', 'evidence'].
 interface ContextAttachment {
   element: HTMLElement;
   replacesQuote?: boolean;
+  chart?: SelectionChartMenu;
   settle?(answer: string | null): void;
 }
 
@@ -140,8 +141,9 @@ const CONTEXT_ACTIONS: Array<{ label: string; question: string; fits(text: strin
     fits: text => parseSelectionTable(text) !== null,
     attach: source => {
       const table = parseSelectionTable(source.text);
+      const chart = table ? renderSelectionChartWidget(table, { externalMenu: true }) : null;
 
-      return table ? { element: renderSelectionChart(table), replacesQuote: true } : null;
+      return chart ? { element: chart.element, chart: chart.menu, replacesQuote: true } : null;
     },
   },
   {
@@ -289,6 +291,81 @@ function installedAlready(): boolean {
   return alive;
 }
 
+function latestChartOf(answers: ReadonlyArray<{ extra?: ContextAttachment }>): SelectionChartMenu | undefined {
+  for (let i = answers.length - 1; i >= 0; i--) {
+    const chart = answers[i]!.extra?.chart;
+    if (chart) return chart;
+  }
+  return undefined;
+}
+
+function syncChartMenu(answerMenu: Element, chart: SelectionChartMenu | undefined, hasOther: boolean): void {
+  const section = answerMenu.querySelector<HTMLElement>('.answer-menu-chart');
+  if (!section) return;
+  section.hidden = !chart;
+  if (!chart) return;
+  const active = chart.viewMode();
+  for (const btn of section.querySelectorAll<HTMLButtonElement>('[data-act="chart-mode"]')) {
+    btn.setAttribute('aria-checked', String(btn.dataset.mode === active));
+  }
+  const sort = section.querySelector<HTMLButtonElement>('[data-act="chart-sort"]');
+  if (sort) {
+    sort.hidden = !chart.canSort();
+    sort.setAttribute('aria-checked', String(chart.isSorted()));
+  }
+  const rule = section.querySelector<HTMLElement>('.answer-menu-chart-rule');
+  if (rule) rule.hidden = !hasOther;
+}
+
+function syncAnswerMenu(
+  answerMenu: Element,
+  answerMore: HTMLElement,
+  chartMenu: SelectionChartMenu | undefined,
+  state: { index: number; detailed: boolean; hasDetails: boolean; done: boolean; deep: boolean; sending: boolean },
+): void {
+  const detailButton = answerMenu.querySelector<HTMLButtonElement>('[data-act="details"]');
+  if (detailButton) {
+    detailButton.hidden = !state.hasDetails;
+    detailButton.textContent = state.detailed ? '收起回答' : '展开全文';
+    detailButton.dataset.turn = String(state.index);
+  }
+  const deepButton = answerMenu.querySelector<HTMLButtonElement>('[data-act="deep"]');
+  if (deepButton) {
+    deepButton.hidden = !state.done || state.deep;
+    deepButton.disabled = state.sending;
+  }
+  syncChartMenu(answerMenu, chartMenu, state.hasDetails || (state.done && !state.deep));
+  answerMore.hidden = !chartMenu && !state.hasDetails && (!state.done || state.deep);
+}
+
+async function handleChartMenuAction(
+  action: string | undefined,
+  target: HTMLElement,
+  answerMenu: Element,
+  answers: ReadonlyArray<{ extra?: ContextAttachment }>,
+  closeMenu: () => void,
+  notify: (message: string) => void,
+): Promise<void> {
+  if (!action?.startsWith('chart-')) return;
+  closeMenu();
+  const chart = latestChartOf(answers);
+  if (!chart) return;
+  if (action === 'chart-mode') {
+    const mode = target.dataset.mode as ChartViewMode | undefined;
+    if (mode === 'bar' || mode === 'hbar' || mode === 'line') chart.setViewMode(mode);
+  } else if (action === 'chart-sort') {
+    chart.toggleSort();
+  } else if (action === 'chart-csv') {
+    notify(chart.exportCsv());
+  } else if (action === 'chart-copy') {
+    const note = await chart.copyImage();
+    if (note) notify(note);
+  }
+  const hasOther = !answerMenu.querySelector<HTMLElement>('[data-act="details"]')?.hidden
+    || !answerMenu.querySelector<HTMLElement>('[data-act="deep"]')?.hidden;
+  syncChartMenu(answerMenu, chart, hasOther);
+}
+
 function boot(): void {
   if (window !== window.top || document.contentType !== 'text/html' || installedAlready()) {
     return;
@@ -326,7 +403,7 @@ installPhase2Bridge();
       <span class="tail" aria-hidden="true"></span>
     </section>
     <div class="menu" role="menu" aria-label="更多问法" hidden><button class="menu-action" role="menuitem" data-act="copy-selection"><span class="menu-action-icon menu-copy-icon" aria-hidden="true"></span>复制所选文字</button><button class="menu-action" role="menuitem" data-act="read-selection" hidden><span class="menu-action-icon menu-read-icon" aria-hidden="true"></span>朗读所选文字</button><div class="rule" role="separator"></div><div class="menu-label">更多问法</div>${PROMPTS.map(prompt => `<div class="menu-row"><span class="menu-glyph" aria-hidden="true"></span><button role="menuitem" data-prompt="${prompt.id}">${prompt.label}</button></div>`).join('')}<div class="rule" role="separator"></div><button class="menu-action" role="menuitem" data-act="teach"><span class="menu-action-icon menu-teach-icon" aria-hidden="true"></span>教我一步步操作</button><button class="menu-action" role="menuitem" data-act="transfer"><span class="menu-action-icon menu-transfer-icon" aria-hidden="true"></span>在侧栏打开</button><div class="rule" role="separator"></div><div class="menu-label">自动显示</div><button role="menuitem" class="dim" data-act="mute-page">此页不再自动显示</button><button role="menuitem" class="dim" data-act="mute-all">所有网页不再自动显示</button></div>
-    <div class="menu answer-menu" role="menu" aria-label="更多回答操作" hidden><button role="menuitem" data-act="deep">用深度回答重答</button><button role="menuitem" data-act="details">收起回答</button></div>
+    <div class="menu answer-menu" role="menu" aria-label="更多回答操作" hidden><div class="answer-menu-chart" hidden><div class="menu-label">图型</div><button role="menuitemradio" data-act="chart-mode" data-mode="bar">柱状图</button><button role="menuitemradio" data-act="chart-mode" data-mode="hbar">横向条形图</button><button role="menuitemradio" data-act="chart-mode" data-mode="line">折线图</button><button role="menuitemcheckbox" data-act="chart-sort">按值降序</button><div class="rule" role="separator"></div><button role="menuitem" data-act="chart-copy">复制图片</button><button role="menuitem" data-act="chart-csv">导出 CSV</button><div class="rule answer-menu-chart-rule" role="separator"></div></div><button role="menuitem" data-act="deep">用深度回答重答</button><button role="menuitem" data-act="details">收起回答</button></div>
     <div class="link" aria-hidden="true" hidden></div>
     <button class="restore" data-act="restore" hidden>继续阅读</button>`;
   document.documentElement.append(host);
@@ -1047,14 +1124,7 @@ installPhase2Bridge();
         item.meta.replaceChildren(...parts);
       }
       if (index === lastIndex) {
-        const detailButton = el<HTMLButtonElement>('.answer-menu [data-act="details"]');
-        detailButton.hidden = !hasDetails;
-        detailButton.textContent = item.detailed ? '收起回答' : '展开全文';
-        detailButton.dataset.turn = String(index);
-        const deepButton = el<HTMLButtonElement>('.answer-menu [data-act="deep"]');
-        deepButton.hidden = !done || deep;
-        deepButton.disabled = sending;
-        answerMore.hidden = !hasDetails && (!done || deep);
+        syncAnswerMenu(answerMenu, answerMore, latestChartOf(answers), { index, detailed: item.detailed, hasDetails, done, deep, sending });
       }
     }
 
@@ -1716,6 +1786,12 @@ installPhase2Bridge();
         if (!record?.transferredConversationId) {
           report('正在转到侧栏…', true);
         }
+      }
+      else {
+        await handleChartMenuAction(action, target, answerMenu, answers, closeMenu, (note) => {
+          report(note, true);
+          setTimeout(() => { if (error.textContent === note) report(); }, 1800);
+        });
       }
     })().catch(err => {
       report(plainError(err, '这一步没有成功，请再试一次。'));

@@ -154,13 +154,21 @@
 .gc-chart { padding: 10px 14px var(--s-3); animation: gcContentIn var(--d-state) var(--e-enter) both; }
 .gc-chart .chart { margin: 0; }
 .gc-chart .chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); }
-.gc-chart .seg, .gc-chart .chart-modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--s-2); background: var(--well); }
-.gc-chart .seg[hidden], .gc-chart .chart-modes[hidden] { display: none; }
-.gc-chart .seg button, .gc-chart .chart-modes button { height: 22px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-tail); background: transparent; font: inherit; font-size: var(--fs-micro); color: var(--text-tertiary); cursor: pointer; }
-.gc-chart .seg button[aria-pressed="true"], .gc-chart .chart-modes button[aria-pressed="true"] { background: var(--content-bg); color: var(--text-primary); box-shadow: 0 0 0 1px var(--well-outline); }
-.gc-chart .chart-modes { margin-left: auto; }
-.gc-chart .chart-sort { height: 26px; padding: 0 var(--s-2); border: 1px solid var(--content-border); border-radius: var(--s-2); background: var(--content-bg); font: inherit; font-size: var(--fs-micro); color: var(--text-secondary); cursor: pointer; }
-.gc-chart .chart-sort[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.gc-chart .chart-head[hidden], .gc-chart .chart-foot[hidden] { display: none; }
+.gc-chart .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--s-2); background: var(--well); }
+.gc-chart .seg[hidden] { display: none; }
+.gc-chart .seg button { height: 22px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-tail); background: transparent; font: inherit; font-size: var(--fs-micro); color: var(--text-tertiary); cursor: pointer; }
+.gc-chart .seg button[aria-pressed="true"] { background: var(--content-bg); color: var(--text-primary); box-shadow: 0 0 0 1px var(--well-outline); }
+.gc-chart .chart-more { position: relative; margin-left: auto; }
+.gc-chart .chart-more-btn { list-style: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: var(--r-tail); color: var(--text-tertiary); font-size: var(--fs-meta); cursor: pointer; user-select: none; }
+.gc-chart .chart-more-btn::-webkit-details-marker { display: none; }
+.gc-chart .chart-more-btn:hover, .gc-chart .chart-more[open] .chart-more-btn { background: var(--content-subtle); color: var(--text-primary); }
+.gc-chart .chart-more-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.gc-chart .chart-more-menu { position: absolute; top: calc(100% + var(--s-1)); right: 0; z-index: 10; min-width: 132px; padding: var(--s-1); border: 1px solid var(--content-border); border-radius: var(--r-sm); background: var(--content-bg); box-shadow: var(--popover-shadow); display: flex; flex-direction: column; }
+.gc-chart .chart-more-menu button { display: flex; align-items: center; gap: var(--s-2); width: 100%; height: 28px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-tail); background: transparent; color: var(--text-primary); font: inherit; font-size: var(--fs-meta); text-align: left; cursor: pointer; }
+.gc-chart .chart-more-menu button:hover { background: var(--content-subtle); }
+.gc-chart .chart-more-menu button[aria-checked="true"]::after { content: "✓"; margin-left: auto; color: var(--accent); }
+.gc-chart .chart-more-rule { height: 1px; margin: var(--s-1) var(--s-2); background: var(--content-border); }
 .gc-chart .plot { display: flex; align-items: flex-end; gap: 10px; height: 150px; margin-top: var(--s-2); overflow-x: auto; scrollbar-width: none; }
 .gc-chart .plot div { flex: 1 0 28px; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: var(--s-1); font-size: var(--fs-micro); color: var(--text-tertiary); }
 .gc-chart .plot i { display: block; flex: none; width: 100%; height: 0; border-radius: var(--r-tail) var(--r-tail) 0 0; background: var(--accent); opacity: .78; transition: height var(--d-state) var(--e-move); }
@@ -184,9 +192,8 @@
 .gc-chart .line-lbl { fill: var(--text-tertiary); font-size: var(--fs-micro); }
 .gc-chart .chart-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
 .gc-chart .chart-summary { font-size: var(--fs-micro); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
-.gc-chart .chart-actions { display: inline-flex; align-items: center; gap: var(--s-1); margin-left: auto; }
-.gc-chart .chart-export { height: 24px; padding: 0 var(--s-2); border: 1px solid var(--content-border); border-radius: var(--r-tail); background: var(--content-bg); font: inherit; font-size: var(--fs-micro); color: var(--text-secondary); cursor: pointer; }
-.gc-chart .chart-export:hover { color: var(--accent); border-color: var(--accent); }
+.gc-chart .chart-status { margin-left: auto; font-size: var(--fs-micro); color: var(--text-secondary); }
+.gc-chart .chart-status[hidden] { display: none; }
 .gc-evidence { padding: 10px 14px var(--s-3); box-sizing: border-box; animation: gcContentIn var(--d-state) var(--e-enter) both; }
 .gen-card[data-face="answer"] > .gc-body { animation: gcContentIn var(--d-state) var(--e-enter) both; }
 .msg.assistant.markdown .gc-evidence table { display: table; width: 100%; margin: 0; border-collapse: collapse; font-size: var(--fs-micro); line-height: 1.45; font-variant-numeric: tabular-nums; }

@@ -156,14 +156,13 @@ button.icon.small svg { width: 14px; height: 14px; stroke-width: 1.8; }
 .meta button + button { margin-left: 0; }
 .chart { margin: 0 0 10px; }
 .chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.seg, .chart-modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-inner); background: var(--sider-fill); }
-.seg[hidden], .chart-modes[hidden] { display: none; }
-.seg button, .chart-modes button { height: 26px; padding: 0 10px; border-radius: var(--r-small); font-size: var(--t-meta); color: var(--ink-fg-2); }
-.seg button[aria-pressed="true"], .chart-modes button[aria-pressed="true"] { background: var(--ink); color: var(--ink-fg); box-shadow: 0 0 0 1px var(--ring); }
-.chart-modes { margin-left: auto; }
-.chart-sort { height: 26px; padding: 0 8px; border: 1px solid var(--ink-rule); border-radius: var(--r-small); background: var(--ink); font-size: var(--t-tiny); color: var(--ink-fg-2); }
-.chart-sort[aria-pressed="true"] { color: var(--pen); border-color: var(--pen-soft); }
+.chart-head[hidden], .chart-foot[hidden] { display: none; }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-inner); background: var(--sider-fill); }
+.seg[hidden] { display: none; }
+.seg button { height: 26px; padding: 0 10px; border-radius: var(--r-small); font-size: var(--t-meta); color: var(--ink-fg-2); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--ink-fg); box-shadow: 0 0 0 1px var(--ring); }
 .plot { display: flex; align-items: flex-end; gap: 10px; height: 150px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; }
+.chart-head[hidden] + .plot { margin-top: 0; }
 .plot div { flex: 1 0 28px; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; font-size: var(--t-tiny); color: var(--ink-mute); }
 .plot i { display: block; flex: none; width: 100%; height: 0; border-radius: var(--r-small) var(--r-small) 0 0; background: var(--pen); opacity: .78; transition: height .5s var(--ease-out); }
 .plot .is-peak i { opacity: 1; }
@@ -186,9 +185,6 @@ button.icon.small svg { width: 14px; height: 14px; stroke-width: 1.8; }
 .line-lbl { fill: var(--ink-mute); font-size: var(--t-tiny); }
 .chart-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .chart-summary { font-size: var(--t-tiny); color: var(--ink-mute); font-variant-numeric: tabular-nums; }
-.chart-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
-.chart-export { height: 24px; padding: 0 8px; border: 1px solid var(--ink-rule); border-radius: var(--r-small); background: var(--ink); font-size: var(--t-tiny); color: var(--ink-fg-2); }
-.chart-export:hover { color: var(--pen); border-color: var(--pen-soft); }
 .event { display: grid; gap: 8px; }
 .event input { height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-inner); outline: none; background: var(--sider-fill); font: inherit; font-size: var(--t-body); color: var(--ink-fg); }
 .event input::placeholder { color: var(--ink-mute); }
@@ -224,6 +220,7 @@ button.send svg { color: var(--ink); width: 15px; height: 15px; stroke-width: 2;
 
 .menu { position: fixed; pointer-events: auto; width: 248px; padding: 5px; border: 1px solid var(--ink-rule); background: var(--ink); border-radius: var(--r-inner); box-shadow: var(--shadow); display: flex; flex-direction: column; animation: pop-in .18s var(--ease-out); }
 .menu button { justify-content: flex-start; width: 100%; height: 36px; padding: 0 9px; border-radius: var(--r-small); }
+.menu button[aria-checked="true"]::after { content: "✓"; margin-left: auto; color: var(--pen); }
 .menu button.dim { color: var(--ink-mute); }
 .menu button.dim:hover { color: var(--ink-fg); }
 .menu-label { padding: 6px 9px 3px; font-size: var(--t-tiny); color: var(--ink-mute); }
