@@ -1,3 +1,4 @@
+import { syncColorTone } from "../shared/color-tone.js";
 import type { EdgeTask } from "../shared/edge-pill.js";
 import { OVERLAY_ATTR, OVERLAY_KIND_EDGE_TAB } from "../shared/overlay.js";
 
@@ -71,11 +72,15 @@ const FONT = `-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC",
 
 const STYLE = `
 :host{all:initial}
-.root{--panel:oklch(0.980 0.0055 88);--ink:oklch(22% 0.012 285);--ink2:oklch(54% 0.02 285);--btn:oklch(22% 0.02 285 / .07);--btnh:oklch(22% 0.02 285 / .13);
-  --accent:oklch(58% 0.2 285);--ok:oklch(66% 0.17 150);--warn:oklch(72% 0.15 70);--err:oklch(60% 0.2 25);--objw:600;--hi:color-mix(in oklch,var(--ink2) 55%,var(--panel));
+.root{--panel:#f3f6fb;--ink:#111827;--ink2:#3d4a5c;--btn:rgb(15 23 42 / .07);--btnh:rgb(15 23 42 / .13);
+  --accent:#2d4a86;--ok:#317045;--on-ok:#fff;--warn:#9b682b;--on-warn:#fff;--err:#b74536;--on-err:#fff;--objw:600;--hi:color-mix(in oklch,var(--ink2) 55%,var(--panel));
   position:fixed;top:0;right:0;width:${CANVAS_W}px;height:${CANVAS_H}px;pointer-events:none;font:13px/1 ${FONT};letter-spacing:-.01em;color:var(--ink);
   -webkit-font-smoothing:antialiased}
-@media (prefers-color-scheme:dark){.root{--panel:#211f1b;--ink:rgb(250,242,230);--ink2:oklch(70% 0.014 285);--btn:rgba(255,255,255,.09);--btnh:rgba(255,255,255,.17);--accent:oklch(74% 0.14 285);--objw:500;--hi:color-mix(in oklch,var(--ink2) 55%,rgb(255,247,234))}}
+:host([data-tone="warm"]) .root{--panel:oklch(0.980 0.0055 88);--ink:#141413;--ink2:#4a4944;--btn:rgb(20 20 19 / .07);--btnh:rgb(20 20 19 / .13)}
+@media (prefers-color-scheme:dark){
+  .root{--panel:#131924;--ink:#e6ecf5;--ink2:#a9b6ca;--btn:rgba(255,255,255,.09);--btnh:rgba(255,255,255,.17);--accent:#7aa2f7;--ok:#82b88e;--on-ok:#0f1c14;--warn:#e6a95c;--on-warn:#1d1b18;--err:#eb9284;--on-err:#1a0f0e;--objw:500;--hi:color-mix(in oklch,var(--ink2) 55%,#e6ecf5)}
+  :host([data-tone="warm"]) .root{--panel:#211f1b;--ink:#eee9df;--ink2:#bbb3a5;--accent:#d6aa83;--hi:color-mix(in oklch,var(--ink2) 55%,#eee9df)}
+}
 .root[hidden]{display:none}
 .canvas{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
 .clip{position:absolute;overflow:hidden;pointer-events:auto;cursor:pointer;outline:none;border-radius:20px 0 0 20px;touch-action:none}
@@ -103,7 +108,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .stop:hover{background:var(--btnh)}
 .stop:active{transform:scale(.94)}
 .stop:disabled{opacity:.5;cursor:default}
-.act{height:${STOP}px;border-radius:13px;padding:0 11px;display:grid;place-items:center;font-size:12.5px;font-weight:600;background:var(--warn);color:#fff;transition:filter .12s ease,transform .08s ease}
+.act{height:${STOP}px;border-radius:13px;padding:0 11px;display:grid;place-items:center;font-size:12.5px;font-weight:600;background:var(--warn);color:var(--on-warn);transition:filter .12s ease,transform .08s ease}
 .act:hover{filter:brightness(.94)}
 .act:active{transform:scale(.94)}
 .act:disabled{opacity:.55;cursor:default}
@@ -131,8 +136,8 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .st{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink2);line-height:1.3;min-width:0}
 .st span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .st.now{color:var(--ink);font-weight:var(--objw)}
-.mk{width:14px;height:14px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:9px;font-weight:700;color:#fff}
-.mk.done{background:var(--ok)}.mk.failed{background:var(--err)}.mk.unknown{background:var(--warn)}
+.mk{width:14px;height:14px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:9px;font-weight:700}
+.mk.done{background:var(--ok);color:var(--on-ok)}.mk.failed{background:var(--err);color:var(--on-err)}.mk.unknown{background:var(--warn);color:var(--on-warn)}
 .mk.now{box-sizing:border-box;border:2px solid var(--accent)}
 .say{display:flex;align-items:center;gap:6px;background:var(--btn);border-radius:12px;padding:3px 3px 3px 10px;margin-bottom:8px}
 .say input{all:unset;flex:1;min-width:0;font-size:12.5px;line-height:26px;color:var(--ink);cursor:text}
@@ -213,8 +218,8 @@ function iconFor(tone: EdgeTabTone): string {
     case "ok": return `<svg class="ic" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7.5" fill="none" stroke="var(--btn)" stroke-width="2"/><circle class="rg" cx="9" cy="9" r="7.5" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round" transform="rotate(-90 9 9)"/><path class="ck" d="M5.6 9.2 L8 11.4 L12.4 6.8" fill="none" stroke="var(--ok)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
     case "unk": return `<svg class="ic" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7.5" fill="none" stroke="var(--warn)" stroke-width="2"/><text x="9" y="13" text-anchor="middle" font-size="11" font-weight="700" fill="var(--warn)" font-family="-apple-system,sans-serif">?</text></svg>`;
     case "idle": return `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="var(--ink2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>`;
-    case "err": return `<svg class="ic" viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="var(--err)"/><path d="M9 4.8 V10" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="13" r="1.2" fill="#fff"/></svg>`;
-    default: return `<svg class="ic" viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="var(--warn)"/><path d="M9 4.5 V9.5 M6.5 7.5 L9 10 L11.5 7.5" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" transform="rotate(180 9 9)"/></svg>`;
+    case "err": return `<svg class="ic" viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="var(--err)"/><path d="M9 4.8 V10" stroke="var(--on-err)" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="13" r="1.2" fill="var(--on-err)"/></svg>`;
+    default: return `<svg class="ic" viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="var(--warn)"/><path d="M9 4.5 V9.5 M6.5 7.5 L9 10 L11.5 7.5" stroke="var(--on-warn)" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" transform="rotate(180 9 9)"/></svg>`;
   }
 }
 
@@ -251,6 +256,7 @@ export function createEdgeTab(handlers: EdgeTabHandlers) {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   const dark = window.matchMedia("(prefers-color-scheme: dark)");
   const host = document.createElement("div");
+  const stopTone = syncColorTone(host);
   host.setAttribute(OVERLAY_ATTR, OVERLAY_KIND_EDGE_TAB);
   host.style.cssText = "all:initial;position:fixed;top:0;right:0;width:0;height:0;z-index:2147483646;pointer-events:none";
   const shadow = host.attachShadow({ mode: "closed" });
@@ -855,7 +861,7 @@ export function createEdgeTab(handlers: EdgeTabHandlers) {
     root.style.opacity = reduced.matches ? String(fade) : "";
     mainShape!.style.opacity = mainHair!.style.opacity = String(reduced.matches ? 1 : fade);
 
-    const shc = isDark ? "#000" : "oklch(32% 0.06 285)";
+    const shc = isDark ? "#000" : host.dataset.tone === "warm" ? "rgb(20 20 19)" : "rgb(15 23 42)";
     const so = isDark ? [0.3, 0.22, 0.2] : [0.07, 0.07, 0.09];
     shadows.forEach((s, i) => { s.setAttribute("flood-color", shc); s.setAttribute("flood-opacity", String(so[i]! * k)); });
     const hairColor = isDark ? "#fff" : "#000";
@@ -931,6 +937,7 @@ export function createEdgeTab(handlers: EdgeTabHandlers) {
     destroy(): void {
       if (raf !== undefined) cancelAnimationFrame(raf);
       raf = undefined;
+      stopTone();
       host.remove();
     },
     attach,

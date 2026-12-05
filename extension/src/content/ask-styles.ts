@@ -257,7 +257,7 @@ button.send svg { color: var(--on-pen); width: 15px; height: 15px; stroke-width:
 @keyframes card-in { from { opacity: 0; } }
 @keyframes card-morph { from { opacity: .85; } }
 .surface .head { height: auto; padding: 12px 10px 6px 16px; border-bottom: 0; gap: 8px; }
-.surface .head .title { font-size: var(--t-meta); line-height: 1.5; color: var(--pen); }
+.surface .head .title { font-size: var(--t-meta); line-height: 1.5; color: var(--ink-mute); font-weight: 500; }
 .surface .messages { padding: 0 16px; }
 .surface:not(.resized) .messages { max-height: 250px; }
 .surface:not(.resized) .messages:has(.chart) { max-height: 340px; }

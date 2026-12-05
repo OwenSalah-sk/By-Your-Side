@@ -1,6 +1,9 @@
 :root { --hair: rgb(15 23 42 / .07); --line: rgb(15 23 42 / .12); --hover: rgb(15 23 42 / .035); --r-ctl: 8px; }
 :root[data-tone="warm"] { --hair: rgb(20 20 19 / .07); --line: rgb(20 20 19 / .12); --hover: rgb(20 20 19 / .035); }
-@media (prefers-color-scheme: dark) { :root, :root[data-tone="warm"] { --hair: rgb(255 255 255 / .07); --line: rgb(255 255 255 / .14); --hover: rgb(255 255 255 / .04); } }
+@media (prefers-color-scheme: dark) {
+  :root, :root[data-tone="warm"] { --hair: rgb(255 255 255 / .07); --line: rgb(255 255 255 / .14); --hover: rgb(255 255 255 / .04); }
+  .settings-brand img { filter: invert(1); opacity: .9; }
+}
 
 html, body.settings-page { height: auto; min-height: 100%; overflow-x: clip; }
 .settings-page button { font: inherit; color: inherit; }
@@ -41,7 +44,6 @@ html, body.settings-page { height: auto; min-height: 100%; overflow-x: clip; }
 }
 .confirm-description { margin: 0; color: var(--text-secondary); line-height: var(--lh-read); }
 .confirm-actions { justify-content: flex-end; }
-.btn-danger { border-color: var(--err); color: var(--err); background: transparent; }
 .picker-source, #main-icon { display: none; }
 .model-picker-button.sel { display: inline-flex; align-items: center; gap: var(--s-2); width: 270px; height: 30px; padding: 0 var(--s-2); background: var(--content-subtle); border-color: transparent; }
 .model-picker-button[hidden] { display: none; }
@@ -95,8 +97,10 @@ label.row { cursor: pointer; }
 .btn { height: 32px; padding: 0 12px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--content-bg); cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; transition: background var(--m-quick) var(--e-glide), transform var(--d-tap) var(--e-enter); }
 .btn:hover { background: var(--content-subtle); }
 .btn-quiet { background: transparent; }
-.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff !important; }
-.btn-primary:hover { background: var(--accent); filter: brightness(.92); }
+.btn.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.btn-primary:hover { background: var(--accent); filter: brightness(.92); }
+.btn.btn-danger { border-color: var(--err); color: var(--err); background: transparent; }
+.btn.btn-danger:hover { background: var(--err-soft); }
 @media (hover: hover) and (pointer: fine) {
   .btn:not(:disabled, :focus-visible):active, .icon-btn:not(:disabled, :focus-visible):active { transform: scale(.97); }
 }
