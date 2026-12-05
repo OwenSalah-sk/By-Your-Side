@@ -81,7 +81,7 @@
 ### 多机分片
 
 - 全量验收用 `npm run accept:shard` 分到本机、阿里云、grokbox、Devin 并行跑，汇总写进 `out/acceptance/real-path/shard-*.json`。已知不在线的节点用 `--skip=<名字>` 跳过；中途连不上或超时的节点，其用例记未跑，不算通过。
-- 动节点前先读 `cloud-nodes` 技能并跑 `npm run nodes`，有新坑当场改技能。节点表在 `scripts/acceptance/nodes.mts`，蓝图在 `.devin/blueprint.yaml`。Cursor 云端代理的 Linux 环境跑用例前设 `EGO_ACCEPTANCE_CHROME=/usr/local/bin/chrome-for-testing` 并加 `--headless`。
+- 动节点前先读 `cloud-nodes` 技能并跑 `npm run nodes`，有新坑当场改技能。节点表在 `scripts/acceptance/nodes.mts`。Cursor 云端代理的 Linux 环境跑用例前设 `EGO_ACCEPTANCE_CHROME=/usr/local/bin/chrome-for-testing` 并加 `--headless`。
 
 ## 汇报
 
