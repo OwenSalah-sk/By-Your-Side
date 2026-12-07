@@ -74,6 +74,7 @@ import { ASK_MENU_ID, ASK_STORE, EXPLAIN_PROMPT, TEACH_MENU_ID, TEACH_PAGE_DRAFT
 
 import { workerTabControl } from "./worker-tab-control.js";
 import { installConnector } from "./connector.js";
+import { attachAntigravityHost } from "./antigravity.js";
 import { fillUndoView, noteFillUndoRun, resetFillUndo, restoreFills, watchFillUndo } from "./fill-undo.js";
 import {
   clearCursorStatus,
@@ -379,6 +380,7 @@ function controller(id: string) {
 }
 
 chrome.runtime.onConnect.addListener(port => {
+ if (attachAntigravityHost(port)) return;
  if (port.name !== PANEL_PORT_NAME || port.sender?.id !== chrome.runtime.id || !isPanelUrl(port.sender?.url)) return;
  voiceRelay.attach(port);
  connectedPanels.add(port);

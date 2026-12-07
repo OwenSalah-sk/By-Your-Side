@@ -7,6 +7,9 @@ export const INPROC_CONFIG_KEY = "inproc_model_config";
 export const CODEX_CATALOG_KEY = "inproc_codex_catalog";
 
 export const CUSTOM_CATALOG_KEY = "inproc_custom_catalog";
+export const ANTIGRAVITY_ID = "antigravity";
+export const ANTIGRAVITY_CATALOG_KEY = "inproc_antigravity_catalog";
+export const ANTIGRAVITY_PORT = "antigravity-native";
 
 export const INPROC_FAST_CONFIG_KEY = "inproc_fast_model_config";
 
