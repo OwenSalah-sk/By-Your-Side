@@ -6,8 +6,10 @@ import { MODEL_STREAM_PROGRESS } from "../../../shared/timeouts.js";
 import { ANTIGRAVITY_ID, ANTIGRAVITY_PORT } from "./shared.js";
 
 export const ANTIGRAVITY_SETUP_URL = "https://antigravity.google/docs/getting-started?tab=cli";
+export const ANTIGRAVITY_CONNECTOR_URL = "https://github.com/yishu-ziyu/By-Your-Side/blob/main/README.zh-CN.md#%E4%BD%BF%E7%94%A8-google-antigravity-%E8%B4%A6%E5%8F%B7";
+export const ANTIGRAVITY_CONNECTOR_COMMAND = "node connector/bys-connector.mjs install";
+export const ANTIGRAVITY_MISSING_HOST = "请安装或更新 By Your Side 本机连接程序，再连接 Antigravity。";
 const TOOL_PREFIX = "BYS_TOOL_CALLS\n";
-const MISSING_HOST = "请安装或更新 By Your Side 本机连接程序，再连接 Antigravity。";
 
 interface CatalogModel { id: string; name: string }
 interface AntigravityCatalog { models: CatalogModel[]; current: string; images: boolean }
@@ -53,7 +55,7 @@ function requestNative<T>(
     const onMessage = (message: unknown) => {
       if (!record(message)) return;
       try {
-        if (message.type === "host_missing") throw new Error(MISSING_HOST);
+        if (message.type === "host_missing") throw new Error(ANTIGRAVITY_MISSING_HOST);
         if (message.type === "error") throw new Error(typeof message.message === "string" ? message.message : "Antigravity 请求失败。");
         const result = receive(message);
         if (result !== undefined) { dispose(); resolve(result); }
@@ -107,10 +109,13 @@ function encodePrompt(context: TranscriptContext, tools: ReturnType<typeof getCu
   return [{ type: "text", text: prompt }, ...images];
 }
 
-function readToolCalls(value: string, allowed: ReadonlySet<string>): ToolCall[] {
+export function readToolCalls(value: string, allowed: ReadonlySet<string>): ToolCall[] {
   const invalid = () => new Error("Antigravity 返回了无法识别的工具调用。");
+  let body = value.trim();
+  const fenced = body.match(/^```(?:json)?\s*\n([\s\S]*?)\n?```$/i);
+  if (fenced) body = fenced[1]!.trim();
   let parsed: unknown;
-  try { parsed = JSON.parse(value); } catch { throw invalid(); }
+  try { parsed = JSON.parse(body); } catch { throw invalid(); }
   if (!Array.isArray(parsed) || !parsed.length) throw invalid();
   return parsed.map((call: unknown) => {
     if (!record(call) || typeof call.name !== "string" || !allowed.has(call.name) || !record(call.arguments)) throw invalid();

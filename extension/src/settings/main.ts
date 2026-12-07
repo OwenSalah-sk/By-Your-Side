@@ -4,7 +4,7 @@ import type { AuthEvent, AuthInteraction, AuthPrompt, Credential } from "@earend
 import { Check, ChevronDown, ChevronRight, CircleCheck, createElement as icon, KeyRound, Link, Play, Search, X } from "lucide";
 import { createModelRuntime, DEFAULT_MODELS, FEATURED_PROVIDERS, fetchCustomCatalog, omitCookies, PROBE_TIMEOUT_MS, probeModel, type ProviderChoice } from "../inproc/model-runtime.js";
 import { CODEX_CATALOG_TTL_MS, codexIdentity, fetchCodexCatalog, readCodexCatalog } from "../inproc/codex-catalog.js";
-import { ANTIGRAVITY_SETUP_URL, connectAntigravity, readAntigravityCatalog } from "../inproc/antigravity.js";
+import { ANTIGRAVITY_CONNECTOR_COMMAND, ANTIGRAVITY_CONNECTOR_URL, ANTIGRAVITY_MISSING_HOST, ANTIGRAVITY_SETUP_URL, connectAntigravity, readAntigravityCatalog } from "../inproc/antigravity.js";
 import {
   ANTIGRAVITY_CATALOG_KEY, ANTIGRAVITY_ID, CODEX_CATALOG_KEY, CUSTOM_CATALOG_KEY, CUSTOM_PROVIDER_ID, readCustomCatalog, type CustomCatalog, INPROC_BACKUP_CONFIG_KEY, INPROC_CONFIG_KEY, INPROC_CREDENTIAL_PREFIX, INPROC_FAST_CONFIG_KEY, INPROC_VOICE_KEY, INPROC_VOICE_MODEL_KEY, pickCredentials, modelCredential, resolveVoiceKey, resolveVoiceModel,
   STEPFUN_PROVIDER_ID,
@@ -1130,7 +1130,22 @@ async function startLogin(hasNativePermission = false): Promise<void> {
     oauthState.textContent = cancelled ? "已取消登录。" : `登录失败：${plainError(error, "请再试一次")}`;
     if (!cancelled && providerId === ANTIGRAVITY_ID) {
       oauthFlow.hidden = false;
-      oauthFlow.replaceChildren(linkButton("安装 Antigravity CLI", ANTIGRAVITY_SETUP_URL));
+      oauthFlow.replaceChildren();
+      const reason = plainError(error, "");
+      const actions = document.createElement("div");
+      actions.className = "d-actions";
+      if (reason === ANTIGRAVITY_MISSING_HOST) {
+        flowLine("在终端运行连接程序安装命令后重试：");
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "btn";
+        copy.textContent = "复制安装命令";
+        copy.addEventListener("click", () => { void navigator.clipboard.writeText(ANTIGRAVITY_CONNECTOR_COMMAND).then(() => { copy.textContent = "已复制"; }); });
+        actions.append(copy, linkButton("查看安装说明", ANTIGRAVITY_CONNECTOR_URL));
+      } else {
+        actions.append(linkButton("安装 Antigravity CLI", ANTIGRAVITY_SETUP_URL), linkButton("查看连接说明", ANTIGRAVITY_CONNECTOR_URL));
+      }
+      oauthFlow.append(actions);
     }
   }
 }
