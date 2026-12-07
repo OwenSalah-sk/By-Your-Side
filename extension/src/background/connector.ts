@@ -1,5 +1,5 @@
 import type { ClientMessage, ServerMessage } from "../../../shared/protocol.js";
-import { advanceRun, CONNECTOR_ENABLE_MESSAGE, CONNECTOR_ENABLED_KEY, CONNECTOR_HOST_NAME, CONNECTOR_REOPEN_KEY, type ConnectorEnableReply, initialRunState, parseConnectorInbound, type ConnectorOutbound, type ConnectorRunState } from "../../../shared/connector.js";
+import { advanceRun, CONNECTOR_ENABLE_MESSAGE, CONNECTOR_ENABLED_KEY, CONNECTOR_HOST_NAME, CONNECTOR_REOPEN_KEY, type ConnectorEnableReply, type ConnectorReopenTarget, initialRunState, parseConnectorInbound, type ConnectorOutbound, type ConnectorRunState } from "../../../shared/connector.js";
 
 const RETRY_ALARM = "connector-retry";
 
@@ -107,28 +107,31 @@ export function installConnector(deps: ConnectorDeps): { receive: (msg: ServerMe
     current.disconnect();
   };
 
-  const enable = async (): Promise<ConnectorEnableReply> => {
+  const enable = async (target: ConnectorReopenTarget): Promise<ConnectorEnableReply> => {
     if (typeof chrome.runtime.connectNative === "function") { await sync();
 
  return { state: "connected" }; }
 
     if (deps.busy()) return { state: "busy" };
-    await chrome.storage.local.set({ [CONNECTOR_REOPEN_KEY]: true });
+    await chrome.storage.local.set({ [CONNECTOR_REOPEN_KEY]: target });
     setTimeout(() => chrome.runtime.reload(), RELOAD_DELAY_MS);
 
     return { state: "restarting" };
   };
 
-  chrome.runtime.onMessage.addListener((raw: { type?: unknown } | undefined, sender, respond) => {
+  chrome.runtime.onMessage.addListener((raw: { type?: unknown; target?: unknown } | undefined, sender, respond) => {
     if (raw?.type !== CONNECTOR_ENABLE_MESSAGE || sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(""))) return false;
-    void enable().then(respond, () => respond({ state: "busy" }));
+    const target: ConnectorReopenTarget = raw.target === "antigravity" ? "antigravity" : "labs";
+    void enable(target).then(respond, () => respond({ state: "busy" }));
 
     return true;
   });
   void chrome.storage.local.get(CONNECTOR_REOPEN_KEY).then(async stored => {
-    if (stored[CONNECTOR_REOPEN_KEY] !== true) return;
+    const target = stored[CONNECTOR_REOPEN_KEY];
+    if (target !== true && target !== "labs" && target !== "antigravity") return;
     await chrome.storage.local.remove(CONNECTOR_REOPEN_KEY);
-    await chrome.tabs.create({ url: chrome.runtime.getURL("settings.html#labs") });
+    const path = target === "antigravity" ? "settings.html?connect=antigravity#models" : "settings.html#labs";
+    await chrome.tabs.create({ url: chrome.runtime.getURL(path) });
   }).catch(() => {});
 
   chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && CONNECTOR_ENABLED_KEY in changes) void sync(); });

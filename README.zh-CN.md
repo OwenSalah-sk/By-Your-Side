@@ -100,6 +100,15 @@ npm run build
 2. 选择一个服务商，完成浏览器账号登录（如 ChatGPT / OpenAI Codex、GitHub Copilot、Kimi、xAI）或填入 API Key / 自定义兼容地址。
 3. 等待连接连通性自检通过。可选：在同一页面配置**快速模型**、**备用模型**及语音朗读/听写凭据。
 
+### 使用 Google Antigravity 账号
+
+1. 安装支持 ACP 的 [Google Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli)，并确保 `agy` 在系统 `PATH` 中可用。
+2. 在 macOS 或 Linux 下，于仓库根目录运行 `node connector/bys-connector.mjs install`。如果此前安装过本机连接程序，重新执行一次即可注册 Antigravity 通道。
+3. 打开**模型与语音 → Antigravity**，点击**用 Google 账号登录**，允许本机通信权限并按提示完成登录（也会复用终端里已登录的 `agy` 会话）。
+4. 从账号可用模型中选择并验证连接，设为默认模型即可使用；后续可随时点击**刷新模型**或**断开连接**。
+
+本机连接程序通过 Google 官方 [ACP 接口](https://antigravity.google/docs/cli/acp) 与 `agy` 通信，Google 登录凭据由 CLI 管理，扩展仅保存模型目录并继续负责所有网页操作与确认流程。
+
 ### 首次体验与验证
 
 - 打开任意文章网页，在侧栏提问：「总结这一页的核心观点和关键数字」，把鼠标移到回答中的浅底数字上核对原页高亮。

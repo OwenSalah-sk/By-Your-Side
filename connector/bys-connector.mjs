@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 import { createServer, createConnection } from "node:net";
 import { randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const HOST_NAME = "com.byyourside.connector";
+const ANTIGRAVITY_HOST = "com.byyourside.antigravity";
 const EXTENSION_IDS = ["emmojfmjolcafmjicpdaeljfgmefacng", "fnbjglhppbkgmjeehablkfilmmefjolo"];
 const HOME_DIR = process.env.BYS_CONNECTOR_HOME || join(homedir(), ".by-your-side");
 const INSTALL_DIR = join(HOME_DIR, "connector");
@@ -97,6 +99,220 @@ function lineReader(stream, onMessage) {
       try { onMessage(JSON.parse(line)); } catch {}
     }
   });
+}
+
+function antigravityWorkspace() {
+  const profile = join(INSTALL_DIR, "antigravity");
+  const settingsDir = join(profile, "antigravity-cli");
+  mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
+  const cwd = mkdtempSync(join(profile, "run-"));
+  try {
+    const blocked = ["read_file", "write_file", "read_url", "execute_url", "download_url", "command", "mcp"];
+    const settings = { toolPermission: "strict", permissions: { deny: blocked.map(action => action + "(*)") } };
+    const staged = join(cwd, "settings.json");
+    writeFileSync(staged, JSON.stringify(settings), { mode: 0o600 });
+    renameSync(staged, join(settingsDir, "settings.json"));
+    const agents = join(cwd, ".agents", "agents");
+    mkdirSync(agents, { recursive: true });
+    writeFileSync(join(agents, "by-your-side.md"), [
+      "---", "name: by-your-side", "description: Model for the By Your Side browser extension",
+      "mainAgent: true", "subagent: false", "tools: []", 'commandExecutionPolicy: "off"', "---",
+      "Answer from the supplied messages and attachments. The browser extension handles all tool execution.",
+    ].join("\n"));
+    return { cwd, profile };
+  } catch (error) {
+    rmSync(cwd, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+function antigravityEnvironment(profile) {
+  const allowed = /^(HOME|USER|LOGNAME|LANG|LC_.*|TMPDIR|DISPLAY|WAYLAND_DISPLAY|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS|https?_proxy|all_proxy|no_proxy|SSL_CERT_FILE|SSL_CERT_DIR)$/i;
+  return {
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.test(key))),
+    PATH: [process.env.PATH, join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].filter(Boolean).join(delimiter),
+    GEMINI_HOME: profile,
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+  };
+}
+
+function antigravityModels(result) {
+  const option = result.configOptions?.find(item => item?.id === "model" && item.type === "select");
+  const values = option?.options?.flatMap(item => item.options ?? [item]) ??
+    result.models?.availableModels?.map(item => ({ value: item.modelId, name: item.name })) ?? [];
+  const models = values.filter(item => typeof item?.value === "string" && typeof item.name === "string")
+    .map(item => ({ id: item.value, name: item.name }));
+  return { models, current: option?.currentValue ?? result.models?.currentModelId, configOption: !!option };
+}
+
+function antigravityLoginUrl(line) {
+  const prefix = "Open the following link to authenticate the ACP server: ";
+  if (!line.startsWith(prefix)) return null;
+  try {
+    const url = new URL(line.slice(prefix.length).trim());
+    if (url.origin === "https://accounts.google.com" && /^\/o\/oauth2\/(?:v2\/)?auth$/.test(url.pathname) &&
+        !url.username && !url.password && url.searchParams.get("response_type") === "code") return url.href;
+  } catch {}
+  return null;
+}
+
+function runAntigravityHost() {
+  const send = frameWriter(process.stdout);
+  const pending = new Map();
+  let child;
+  let cwd;
+  let alive = true;
+  let started = false;
+  let nextId = 0;
+  let outputSize = 0;
+  let diagnostics = "";
+  let timer;
+  let promptSession;
+  let authUrl;
+
+  const close = () => {
+    if (!alive) return;
+    alive = false;
+    clearTimeout(timer);
+    process.stdin.pause();
+    const cleanWorkspace = () => {
+      if (cwd) try { rmSync(cwd, { recursive: true, force: true }); } catch {}
+    };
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return cleanWorkspace();
+    child.stdin.end();
+    const deadline = setTimeout(() => {
+      try { process.kill(-child.pid, "SIGKILL"); } catch {}
+    }, 1500);
+    child.once("close", () => { clearTimeout(deadline); cleanWorkspace(); });
+  };
+  const fail = message => {
+    if (!alive) return;
+    send({ type: "error", message });
+    close();
+  };
+  const signInLink = line => {
+    const url = antigravityLoginUrl(line);
+    if (url && url !== authUrl) { authUrl = url; send({ type: "auth_url", url }); }
+  };
+  const write = message => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+  const rpc = (method, params) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    pending.set(id, { resolve, reject });
+    write({ id, method, params });
+  });
+  const onRpc = message => {
+    if (!message || message.jsonrpc !== "2.0") return;
+    if (!message.method) {
+      const request = pending.get(message.id);
+      if (!request) return;
+      pending.delete(message.id);
+      if (message.error) request.reject(message.error);
+      else request.resolve(message.result);
+      return;
+    }
+    if (message.id !== undefined) {
+      const reply = message.method === "session/request_permission"
+        ? { result: { outcome: { outcome: "cancelled" } } }
+        : { error: { code: -32601, message: "Client tools are disabled" } };
+      write({ id: message.id, ...reply });
+      if (promptSession) fail("Antigravity 请求了本机工具。这个模型请求已停止。");
+      return;
+    }
+    if (message.method !== "session/update" || !promptSession || message.params?.sessionId !== promptSession) return;
+    const update = message.params.update;
+    if (update?.sessionUpdate === "tool_call" || update?.sessionUpdate === "tool_call_update") {
+      return fail("Antigravity 请求了本机工具。这个模型请求已停止。");
+    }
+    const text = update?.content?.type === "text" ? update.content.text : undefined;
+    if (typeof text !== "string" || !text) return;
+    if (update.sessionUpdate === "agent_thought_chunk") {
+      if (text.trim()) send({ type: "progress" });
+    } else if (update.sessionUpdate === "agent_message_chunk") {
+      outputSize += text.length;
+      if (outputSize > 512_000) return fail("Antigravity 回复超过长度上限。");
+      for (let index = 0; index < text.length; index += 32_000) {
+        send({ type: "delta", text: text.slice(index, index + 32_000) });
+      }
+    }
+  };
+
+  async function run(request) {
+    const { profile, cwd: workspace } = antigravityWorkspace();
+    cwd = workspace;
+    const signingIn = request.type === "catalog" && request.signIn === true;
+    timer = setTimeout(() => fail(signingIn ? "Google 登录已超时，请重试。" : "等待 Antigravity 响应超时。"), signingIn ? 300_000 : 180_000);
+    child = spawn("agy", ["acp", "--gemini-dir", profile, "--agent", "by-your-side", "--include-default-customizations=false"], {
+      cwd, env: antigravityEnvironment(profile), detached: true, stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.on("error", error => fail(error.code === "ENOENT" ? "找不到 agy。请先安装 Google Antigravity CLI。" : "无法启动 Antigravity CLI。"));
+    child.stdin.on("error", () => {});
+    child.on("close", () => fail("Antigravity CLI 已退出。请检查是否安装了支持 ACP 的版本。"));
+    for (const source of [child.stdout, child.stderr]) {
+      source.setEncoding("utf8");
+      let remaining = "";
+      source.on("data", chunk => {
+        if (!alive) return;
+        const lines = (remaining + chunk).split("\n");
+        remaining = lines.pop();
+        if (remaining.length > 2_000_000) return fail("Antigravity CLI 返回了过长的消息。");
+        for (const line of lines) {
+          if (!alive) break;
+          if (signingIn) signInLink(line);
+          if (source === child.stderr) { diagnostics = (diagnostics + line).slice(-2048); continue; }
+          try { onRpc(JSON.parse(line)); } catch {}
+        }
+      });
+    }
+    const initialized = await rpc("initialize", {
+      protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "by-your-side", version: VERSION },
+    });
+    const canClose = !!initialized.agentCapabilities?.sessionCapabilities?.close;
+    const openSession = () => rpc("session/new", { cwd, mcpServers: [] });
+    let session;
+    try { session = await openSession(); } catch (error) {
+      if (error?.code !== -32000 || !signingIn) throw error;
+      if (!initialized.authMethods?.some(method => method.id === "oauth-personal")) throw error;
+      await rpc("authenticate", { methodId: "oauth-personal" });
+      session = await openSession();
+    }
+    const catalog = antigravityModels(session);
+    if (request.type === "catalog") {
+      if (!catalog.models.length) return fail("这个 Antigravity 账号没有可用模型。");
+      if (canClose) await rpc("session/close", { sessionId: session.sessionId });
+      send({ type: "catalog", models: catalog.models, current: catalog.current, images: initialized.agentCapabilities?.promptCapabilities?.image === true });
+      return;
+    }
+    if (!catalog.models.some(model => model.id === request.model)) return fail("当前账号无法使用这个 Antigravity 模型。请刷新模型列表。");
+    const sessionId = session.sessionId;
+    if (catalog.current !== request.model) {
+      if (catalog.configOption) await rpc("session/set_config_option", { sessionId, configId: "model", value: request.model });
+      else await rpc("session/set_model", { sessionId, modelId: request.model });
+    }
+    promptSession = sessionId;
+    const result = await rpc("session/prompt", { sessionId, prompt: request.prompt });
+    promptSession = undefined;
+    if (canClose) await rpc("session/close", { sessionId });
+    send({ type: "done", stopReason: result.stopReason, usage: result.usage });
+  }
+
+  frameReader(process.stdin, request => {
+    if (started || !alive) return;
+    started = true;
+    if (request?.type !== "catalog" && (request?.type !== "prompt" || typeof request.model !== "string" ||
+        !Array.isArray(request.prompt) || !request.prompt.every(item =>
+          item?.type === "text" && typeof item.text === "string" ||
+          item?.type === "image" && typeof item.data === "string" && typeof item.mimeType === "string"))) {
+      return fail("Antigravity 请求格式无效。");
+    }
+    void run(request).then(close, error => {
+      const detail = String(error?.message ?? "") + " " + diagnostics;
+      if (error?.code === -32000 || /authentication required/i.test(detail)) return fail("401：请在「模型与语音」里连接 Antigravity。");
+      if (/no browser is available/i.test(detail)) return fail("Antigravity 无法打开登录网页。请在终端运行 agy 完成 Google 登录，再回来连接。");
+      if (/\b429\b|quota|rate.?limit/i.test(detail)) return fail("429：Antigravity 请求额度暂不可用，请稍后重试。");
+      fail(request.type === "catalog" ? "无法连接 Antigravity。请检查 agy 登录状态和网络后重试。" : "Antigravity 没有完成这次请求。请检查连接后重试。");
+    });
+  }, close);
+  process.on("SIGTERM", close);
 }
 
 async function runNativeHost() {
@@ -343,15 +559,22 @@ function install() {
   const script = join(INSTALL_DIR, "bys-connector.mjs");
 
   if (SELF !== script) copyFileSync(SELF, script);
-  const launcher = join(INSTALL_DIR, "native-host.sh");
-  writeFileSync(launcher, `#!/bin/sh\nexec "${process.execPath}" "${script}" native-host "$@"\n`, { mode: 0o755 });
-  const manifest = { name: HOST_NAME, description: "By Your Side connector", path: launcher, type: "stdio", allowed_origins: EXTENSION_IDS.map((id) => `chrome-extension://${id}/`) };
+  const shellQuote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  const manifests = [
+    [HOST_NAME, "native-host", "By Your Side connector"],
+    [ANTIGRAVITY_HOST, "antigravity-host", "By Your Side Antigravity provider"],
+  ].map(([name, mode, description]) => {
+    const path = join(INSTALL_DIR, mode + ".sh");
+    const command = [process.execPath, script, mode].map(shellQuote).join(" ");
+    writeFileSync(path, "#!/bin/sh\nexec " + command + ' "$@"\n', { mode: 0o755 });
+    return { name, description, path, type: "stdio", allowed_origins: EXTENSION_IDS.map(id => "chrome-extension://" + id + "/") };
+  });
   const written = [];
 
   for (const dir of dirs) {
     if (!existsSync(dirname(dir))) continue;
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `${HOST_NAME}.json`), `${JSON.stringify(manifest, null, 2)}\n`);
+    for (const manifest of manifests) writeFileSync(join(dir, manifest.name + ".json"), JSON.stringify(manifest, null, 2) + "\n");
     written.push(dir);
   }
 
@@ -363,7 +586,9 @@ function install() {
 }
 
 function uninstall() {
-  for (const dir of hostManifestDirs()) rmSync(join(dir, `${HOST_NAME}.json`), { force: true });
+  for (const dir of hostManifestDirs()) {
+    for (const host of [HOST_NAME, ANTIGRAVITY_HOST]) rmSync(join(dir, host + ".json"), { force: true });
+  }
   rmSync(INSTALL_DIR, { recursive: true, force: true });
   console.log(JSON.stringify({ uninstalled: true }));
 }
@@ -383,6 +608,7 @@ async function status() {
 const mode = process.argv[2] ?? "help";
 
 if (mode === "native-host" || mode.startsWith("chrome-extension://")) void runNativeHost();
+else if (mode === "antigravity-host") runAntigravityHost();
 else if (mode === "mcp") runMcp();
 else if (mode === "install") install();
 else if (mode === "uninstall") uninstall();

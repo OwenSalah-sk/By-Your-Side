@@ -15,9 +15,10 @@ import { isTransientModelError, retryWhenBusy } from "../../../shared/provider-b
 import { isProviderBusyError } from "../../../shared/user-facing.js";
 import { measuredModelIds, providerConcurrency, thinkingProfile, unlistedModel, withMeasuredCapability } from "../../../shared/model-capabilities.js";
 import { gatedCall, gatedStream, ProviderGate, type ModelQueueWait, type QueuePurpose } from "./provider-gate.js";
-import { COMMANDCODE_PROVIDER_ID, CUSTOM_PROVIDER_ID, CUSTOM_ENDPOINT_ENV, readCustomCatalog, STEPFUN_PROVIDER_ID, type CustomCatalog, type CustomCatalogModel, type InprocModelConfig, type StoredCredentials } from "./shared.js";
+import { ANTIGRAVITY_ID, COMMANDCODE_PROVIDER_ID, CUSTOM_PROVIDER_ID, CUSTOM_ENDPOINT_ENV, readCustomCatalog, STEPFUN_PROVIDER_ID, type CustomCatalog, type CustomCatalogModel, type InprocModelConfig, type StoredCredentials } from "./shared.js";
 import { codexIdentity, readCodexCatalog } from "./codex-catalog.js";
 import { compactModelImages } from "./model-image-payload.js";
+import { antigravityProvider } from "./antigravity.js";
 
 const unsupported = (name: string) => () => { throw new Error(`${name} 登录暂不支持在浏览器里完成`); };
 
@@ -100,6 +101,7 @@ export interface ModelRuntime {
   loadProviderModels(signal?: AbortSignal): Promise<void>;
   applyCodexCatalog(value: unknown): Promise<void>;
   applyCustomCatalog(value: unknown): void;
+  applyAntigravityCatalog(value: unknown): void;
 }
 
 interface CompatibleProvider { provider: Provider; models: Model<"openai-completions">[] }
@@ -278,6 +280,7 @@ export function createModelRuntime(persist: (providerId: string, credential: Cre
   models.setProvider(openAICompatible("opendesign", "OpenDesign", "https://amr-link.open-design.ai/v1", OPENDESIGN_MODELS).provider);
   const anthropicCatalog = models.getModels("anthropic");
   models.setProvider(commandCodeProvider(COMMANDCODE_FALLBACK, anthropicCatalog));
+  models.setProvider(antigravityProvider(null));
   const sessionId = crypto.randomUUID();
 
   function resolveModel(config: InprocModelConfig | null): Model<Api> {
@@ -295,6 +298,7 @@ export function createModelRuntime(persist: (providerId: string, credential: Cre
     const known = models.getModel(config.provider, config.modelId) ?? (config.provider === "openai-codex" ? codexCandidates.get(config.modelId) : undefined);
 
     if (known) return withMeasuredCapability(known);
+    if (config.provider === ANTIGRAVITY_ID) throw new Error("当前 Antigravity 连接没有这个模型。请在「模型与语音」刷新模型列表。");
     if (config.provider === COMMANDCODE_PROVIDER_ID) {
       const model = commandCodeModel({ id: config.modelId, messages: config.modelId.startsWith("claude-") }, anthropicCatalog);
 
@@ -332,8 +336,8 @@ export function createModelRuntime(persist: (providerId: string, credential: Cre
       .map((p): ProviderChoice => ({
         id: p.id,
         name: FEATURED_PROVIDERS.find((f) => f.id === p.id)?.label ?? p.name,
-        apiKey: !!p.auth.apiKey,
-        oauthLabel: p.auth.oauth && BROWSER_OAUTH.has(p.id) ? LOGIN_LABELS.get(p.id) ?? p.auth.oauth.loginLabel ?? `用 ${p.name} 账号登录` : undefined,
+        apiKey: p.id !== ANTIGRAVITY_ID && !!p.auth.apiKey,
+        oauthLabel: p.id === ANTIGRAVITY_ID ? "用 Google 账号登录" : p.auth.oauth && BROWSER_OAUTH.has(p.id) ? LOGIN_LABELS.get(p.id) ?? p.auth.oauth.loginLabel ?? `用 ${p.name} 账号登录` : undefined,
         models: listedModels(p.id),
       }));
 
@@ -389,6 +393,7 @@ export function createModelRuntime(persist: (providerId: string, credential: Cre
 
   const runtime: ModelRuntime = {
     sessionId, credentials, models, resolveModel, headersFor, providerChoices, loadProviderModels, applyCodexCatalog, applyCustomCatalog,
+    applyAntigravityCatalog: value => models.setProvider(antigravityProvider(value)),
     createCoreModels: (selectedConfig, fastConfig, backupConfig) => createCoreModelPort(runtime, selectedConfig, fastConfig, backupConfig),
   };
 

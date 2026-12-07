@@ -102,6 +102,15 @@ This bundles the Service Worker, Side Panel, Offscreen Agent Runtime, Content Sc
 2. Pick a provider and either sign in via OAuth (for example, OpenAI Codex / ChatGPT, GitHub Copilot, Kimi, or xAI) or paste an API key / custom OpenAI-compatible base URL.
 3. Wait for the built-in connection probe (`OK` handshake) to pass. Optional: configure separate **Fast** and **Backup** models or voice credentials on the same page.
 
+### Use a Google Antigravity account
+
+1. Install the [Google Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli) with ACP support and make `agy` available on your PATH.
+2. On macOS or Linux, run `node connector/bys-connector.mjs install` from this checkout. If you installed the connector before, run the command again to register the Antigravity host.
+3. In **Models & Voice → Antigravity**, click **用 Google 账号登录**, allow the connection to the local program, and complete Google sign-in if prompted. The CLI can reuse its existing Google sign-in. You can also sign in by running `agy` in a terminal first.
+4. Choose a model from your account, verify the connection, and select it as the main model. **刷新模型** reloads the list. **断开连接** removes it from the extension.
+
+The connector calls Google's [official ACP interface](https://antigravity.google/docs/cli/acp). The CLI manages Google credentials and may retain local session records. The extension stores the model catalog and sends the task context to the CLI. Browser actions continue through the extension's usual confirmation and execution flow.
+
 ### Verify on a live page
 
 - Open any article or documentation tab, open the Side Panel, and ask *"Summarize the key claims and numbers on this page."*

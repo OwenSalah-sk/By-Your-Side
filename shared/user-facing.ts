@@ -79,6 +79,7 @@ function classifyModelError(text: string, model: string | undefined): Pick<Model
 
   if (/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid.{0,20}(api.?key|token)/i.test(text)) {
     if (model?.startsWith("openai-codex/")) return { kind: "auth", title: "ChatGPT 登录已失效", copy: "重新登录后再试。你的问题还在。", accountLogin: true };
+    if (model?.startsWith("antigravity/")) return { kind: "auth", title: "Antigravity 需要登录", copy: "在「模型与语音」重新连接 Antigravity 后再试。", accountLogin: true };
 
     return { kind: "auth", title: "模型拒绝了请求", copy: "密钥无效，或这个密钥不能用当前模型。重试结果会一样，先换密钥。" };
   }

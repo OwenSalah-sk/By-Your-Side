@@ -1,4 +1,4 @@
-import { CUSTOM_ENDPOINT_ENV, CUSTOM_PROVIDER_ID, INPROC_CONFIG_KEY, INPROC_FAST_CONFIG_KEY, INPROC_BACKUP_CONFIG_KEY, INPROC_CREDENTIAL_PREFIX, modelCredential, type InprocModelConfig } from '../inproc/shared.js';
+import { ANTIGRAVITY_CATALOG_KEY, ANTIGRAVITY_ID, CUSTOM_ENDPOINT_ENV, CUSTOM_PROVIDER_ID, INPROC_CONFIG_KEY, INPROC_FAST_CONFIG_KEY, INPROC_BACKUP_CONFIG_KEY, INPROC_CREDENTIAL_PREFIX, modelCredential, type InprocModelConfig } from '../inproc/shared.js';
 
 export function sameCustomOrigin(a?: string, b?: string): boolean {
   if (!a || !b) return false;
@@ -21,6 +21,7 @@ export function reusableCustomApiKey(config: InprocModelConfig, previous: unknow
 }
 
 export const CONNECTION_PREFIX = 'settings_connection:';
+const connectionCredentialKey = (provider: string) => provider === ANTIGRAVITY_ID ? ANTIGRAVITY_CATALOG_KEY : INPROC_CREDENTIAL_PREFIX + provider;
 
 export type ConnectionCheck = { state: 'passed' | 'failed'; modelId: string };
 
@@ -59,7 +60,7 @@ export function readConnectionChecks(stored: Record<string, unknown>): Map<strin
     const provider = key.slice(CONNECTION_PREFIX.length);
     const config = modelConfig(value);
     const check: unknown = value.check;
-    const credential: unknown = stored[INPROC_CREDENTIAL_PREFIX + provider];
+    const credential: unknown = stored[connectionCredentialKey(provider)];
     if (!config || config.provider !== provider || !check || typeof check !== 'object' || !credential || typeof credential !== 'object') continue;
     if (!('state' in check) || (check.state !== 'passed' && check.state !== 'failed')
       || !('modelId' in check) || check.modelId !== config.modelId
@@ -110,7 +111,7 @@ export async function rememberConnections(configs: Array<InprocModelConfig | nul
 export async function saveConnection(config: InprocModelConfig, key: string, state: ConnectionCheck['state'], expected: InprocModelConfig | null, expectedCredential: unknown): Promise<boolean> {
   return withModelSettings(async () => {
     const connectionKey = CONNECTION_PREFIX + config.provider;
-    const credentialKey = INPROC_CREDENTIAL_PREFIX + config.provider;
+    const credentialKey = connectionCredentialKey(config.provider);
     const stored = await chrome.storage.local.get([...ROLE_KEYS, credentialKey, connectionKey]);
     const current = modelConfig(stored[connectionKey]);
     if (JSON.stringify(current) !== JSON.stringify(expected)) return false;
@@ -142,7 +143,7 @@ export async function saveConnection(config: InprocModelConfig, key: string, sta
 export async function updateConnectionCheck(config: InprocModelConfig, state: ConnectionCheck['state'], credential: unknown): Promise<boolean> {
   return withModelSettings(async () => {
     const connectionKey = CONNECTION_PREFIX + config.provider;
-    const credentialKey = INPROC_CREDENTIAL_PREFIX + config.provider;
+    const credentialKey = connectionCredentialKey(config.provider);
     const stored = await chrome.storage.local.get([connectionKey, credentialKey]);
     if (JSON.stringify(modelConfig(stored[connectionKey])) !== JSON.stringify(config)
       || credentialContents(stored[credentialKey]) !== credentialContents(credential)
@@ -161,6 +162,9 @@ export async function updateConnectionCheck(config: InprocModelConfig, state: Co
 export async function saveModelRole(role: string, config: InprocModelConfig | null): Promise<void> {
   await withModelSettings(async () => {
     if (!config) { await chrome.storage.local.remove(role); return; }
+    if (config.provider === ANTIGRAVITY_ID && !(await chrome.storage.local.get(ANTIGRAVITY_CATALOG_KEY))[ANTIGRAVITY_CATALOG_KEY]) {
+      throw new Error('请先连接 Antigravity。');
+    }
     if (config.provider === CUSTOM_PROVIDER_ID) {
       const key = CONNECTION_PREFIX + config.provider;
       const saved = modelConfig((await chrome.storage.local.get(key))[key]);

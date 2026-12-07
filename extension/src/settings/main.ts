@@ -4,8 +4,9 @@ import type { AuthEvent, AuthInteraction, AuthPrompt, Credential } from "@earend
 import { Check, ChevronDown, ChevronRight, CircleCheck, createElement as icon, KeyRound, Link, Play, Search, X } from "lucide";
 import { createModelRuntime, DEFAULT_MODELS, FEATURED_PROVIDERS, fetchCustomCatalog, omitCookies, PROBE_TIMEOUT_MS, probeModel, type ProviderChoice } from "../inproc/model-runtime.js";
 import { CODEX_CATALOG_TTL_MS, codexIdentity, fetchCodexCatalog, readCodexCatalog } from "../inproc/codex-catalog.js";
+import { ANTIGRAVITY_CONNECTOR_COMMAND, ANTIGRAVITY_CONNECTOR_URL, ANTIGRAVITY_MISSING_HOST, ANTIGRAVITY_SETUP_URL, connectAntigravity, readAntigravityCatalog } from "../inproc/antigravity.js";
 import {
-  CODEX_CATALOG_KEY, CUSTOM_CATALOG_KEY, CUSTOM_PROVIDER_ID, readCustomCatalog, type CustomCatalog, INPROC_BACKUP_CONFIG_KEY, INPROC_CONFIG_KEY, INPROC_CREDENTIAL_PREFIX, INPROC_FAST_CONFIG_KEY, INPROC_VOICE_KEY, INPROC_VOICE_MODEL_KEY, pickCredentials, modelCredential, resolveVoiceKey, resolveVoiceModel,
+  ANTIGRAVITY_CATALOG_KEY, ANTIGRAVITY_ID, CODEX_CATALOG_KEY, CUSTOM_CATALOG_KEY, CUSTOM_PROVIDER_ID, readCustomCatalog, type CustomCatalog, INPROC_BACKUP_CONFIG_KEY, INPROC_CONFIG_KEY, INPROC_CREDENTIAL_PREFIX, INPROC_FAST_CONFIG_KEY, INPROC_VOICE_KEY, INPROC_VOICE_MODEL_KEY, pickCredentials, modelCredential, resolveVoiceKey, resolveVoiceModel,
   STEPFUN_PROVIDER_ID,
   type InprocModelConfig, type StoredCredential, type StoredCredentials,
 } from "../inproc/shared.js";
@@ -72,6 +73,7 @@ const connectionClose = $<HTMLButtonElement>("connection-close");
 const connectionHeading = $("connection-heading");
 let savedConnections = new Map<string, InprocModelConfig>();
 let customCatalog: CustomCatalog | null = null;
+let antigravityCatalog: unknown;
 let customCatalogAsked = "";
 let connectionChecks = new Map<string, ConnectionCheck>();
 let addingConnection = false;
@@ -170,8 +172,8 @@ let openKey: string | null = null;
 let changingKey = false;
 let openedBaseUrl = "";
 let openedConnection: InprocModelConfig | null = null;
-let openedCredential: StoredCredential | undefined;
-type ConnectionDraft = { baseUrl: string; key: string; modelId: string; changingKey: boolean; openedBaseUrl: string; openedConnection: InprocModelConfig | null; openedCredential: StoredCredential | undefined };
+let openedCredential: unknown;
+type ConnectionDraft = { baseUrl: string; key: string; modelId: string; changingKey: boolean; openedBaseUrl: string; openedConnection: InprocModelConfig | null; openedCredential: unknown };
 const connectionDrafts = new Map<string, ConnectionDraft>();
 let formDirty = false;
 type ConnectionFormPhase = "idle" | "testing" | "saving";
@@ -244,6 +246,7 @@ function labelOf(providerId: string): string {
 }
 
 function credentialNote(providerId: string): "已登录" | "已存密钥" | "" {
+  if (providerId === ANTIGRAVITY_ID) return readAntigravityCatalog(antigravityCatalog) ? "已登录" : "";
   const credential = credentials[providerId];
 
   if (credential?.type === "oauth") return "已登录";
@@ -252,6 +255,8 @@ function credentialNote(providerId: string): "已登录" | "已存密钥" | "" {
 
   return "";
 }
+
+const connectionCredential = (provider: string) => structuredClone(provider === ANTIGRAVITY_ID ? antigravityCatalog : credentials[provider]);
 
 const connected = (entry: Entry) => entry.members.some((m) => credentialNote(m.id) || m.id === CUSTOM_PROVIDER_ID && savedConnections.has(m.id) || m.id === config?.provider);
 
@@ -424,11 +429,13 @@ function renderRegions(): void {
 function renderCredentialState(): void {
   if (!selected) return;
   const credential = credentials[selected.id];
-  const loggedIn = credential?.type === "oauth";
+  const antigravity = selected.id === ANTIGRAVITY_ID;
+  const loggedIn = antigravity ? !!readAntigravityCatalog(antigravityCatalog) : credential?.type === "oauth";
   const saved = credential?.type === "api_key" && credential.key ? credential.key : "";
 
   oauthRow.hidden = !selected.oauthLabel;
-  oauthLogin.textContent = loggedIn ? "重新登录" : selected.oauthLabel ?? "";
+  oauthLogin.textContent = loggedIn ? antigravity ? "刷新模型" : "重新登录" : selected.oauthLabel ?? "";
+  oauthLogout.textContent = antigravity ? "断开连接" : "退出登录";
   oauthLogin.classList.toggle("btn-primary", !loggedIn);
   oauthLogin.classList.toggle("btn-quiet", loggedIn);
   oauthLogin.hidden = login !== null;
@@ -436,7 +443,9 @@ function renderCredentialState(): void {
   oauthLogout.hidden = !loggedIn || login !== null;
   oauthOk.hidden = !loggedIn || login !== null;
 
-  if (login === null) oauthState.textContent = loggedIn ? "已登录。" : "点登录后，会打开服务商的页面。在那个页面确认登录。";
+  if (login === null) oauthState.textContent = antigravity
+    ? loggedIn ? "已连接本机 Antigravity。" : "需要安装 Antigravity CLI 和 By Your Side 本机连接程序。"
+    : loggedIn ? "已登录。" : "点登录后，会打开服务商的页面。在那个页面确认登录。";
 
   keySaved.hidden = !selected.apiKey || !saved || changingKey;
   keyTail.textContent = saved ? ` · 末四位 ${saved.slice(-4)}` : "";
@@ -464,7 +473,7 @@ function select(choice: ProviderChoice): void {
   baseUrlInput.value = pending?.baseUrl ?? (choice.id === CUSTOM_PROVIDER_ID ? savedConnections.get(CUSTOM_PROVIDER_ID)?.baseUrl ?? (config?.provider === CUSTOM_PROVIDER_ID ? config.baseUrl : "") ?? "" : "");
   openedBaseUrl = pending?.openedBaseUrl ?? baseUrlInput.value;
   openedConnection = pending ? pending.openedConnection : savedConnections.get(choice.id) ?? null;
-  openedCredential = pending ? pending.openedCredential : credentials[choice.id] ? structuredClone(credentials[choice.id]) : undefined;
+  openedCredential = pending ? pending.openedCredential : connectionCredential(choice.id);
   keyInput.value = pending?.key ?? "";
   modelInput.value = pending?.modelId ?? defaultModel(choice);
   $("model-toggle").hidden = connectionModels().length === 0;
@@ -487,6 +496,7 @@ function select(choice: ProviderChoice): void {
 
 const modelCount = (choice: ProviderChoice) => {
   const count = choice.models.length + (choice.id === "openai-codex" ? codexDiscoveryModels.length : 0);
+  if (choice.id === ANTIGRAVITY_ID) return count ? `账号可用模型 · ${count} 个` : "登录后加载账号可用模型";
   return count ? `列表里有 ${count} 个模型，也可以直接填模型名` : "填模型名";
 };
 
@@ -672,6 +682,11 @@ addEventListener("resize", closeModelList);
 function draft(): { ok: true; config: InprocModelConfig; key: string } | { ok: false; error: string } {
   if (!selected) return { ok: false, error: "先选一个服务商。" };
   const modelId = modelInput.value.trim();
+  if (selected.id === ANTIGRAVITY_ID) {
+    if (!credentialNote(selected.id)) return { ok: false, error: "请先用 Google 账号登录。" };
+    if (!selected.models.includes(modelId)) return { ok: false, error: "请从账号可用模型中选择。" };
+    return { ok: true, config: { provider: selected.id, modelId }, key: "" };
+  }
 
   if (!modelId) return { ok: false, error: "填写模型名称。" };
   const next: InprocModelConfig = { provider: selected.id, modelId };
@@ -751,8 +766,8 @@ function showKeyReason(reason: string, raw?: string, retry?: () => Promise<void>
   keyInput.focus();
 }
 
-type ProbeOk = { ok: true; config: InprocModelConfig; key: string; elapsed: number; credential?: StoredCredential };
-type ProbeFail = { ok: false; cancelled?: boolean; local?: string; reason?: string; raw?: string; definite?: boolean; timedOut?: boolean; config?: InprocModelConfig; key?: string; credential?: StoredCredential };
+type ProbeOk = { ok: true; config: InprocModelConfig; key: string; elapsed: number; credential?: unknown };
+type ProbeFail = { ok: false; cancelled?: boolean; local?: string; reason?: string; raw?: string; definite?: boolean; timedOut?: boolean; config?: InprocModelConfig; key?: string; credential?: unknown };
 
 function rejectsConfig(raw: string): boolean {
   if (/concurrent request limit|too many concurrent/i.test(raw)) return false;
@@ -765,7 +780,7 @@ async function runProbe(): Promise<ProbeOk | ProbeFail> {
   const value = draft();
 
   if (!value.ok) return { ok: false, local: value.error };
-  const credential = credentials[value.config.provider] ? structuredClone(credentials[value.config.provider]) : undefined;
+  const credential = connectionCredential(value.config.provider);
   if (value.config.provider === CUSTOM_PROVIDER_ID && !value.key && (savedConnections.get(CUSTOM_PROVIDER_ID)?.baseUrl ?? "") !== openedBaseUrl) {
     return { ok: false, local: "这条连接刚在别的窗口改过。关掉再打开，确认地址后再试。" };
   }
@@ -774,7 +789,8 @@ async function runProbe(): Promise<ProbeOk | ProbeFail> {
   setStatus(modelStatus, "正在测试…", "busy");
   const ticker = setInterval(() => setStatus(modelStatus, `正在测试…已等 ${Math.round((performance.now() - started) / 1000)} 秒`, "busy"), 1000);
   const probe = createModelRuntime((id, credential) => (credential?.type === "oauth" ? writeCredential(id, credential) : undefined));
-  const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
+  const antigravity = value.config.provider === ANTIGRAVITY_ID;
+  const timeout = AbortSignal.timeout(antigravity ? 45_000 : PROBE_TIMEOUT_MS);
   const cancel = new AbortController();
   let live = true;
   const release = () => {
@@ -797,19 +813,23 @@ async function runProbe(): Promise<ProbeOk | ProbeFail> {
       : credentials;
     await probe.credentials.load(probeCredentials);
     await probe.applyCodexCatalog(codexCatalog);
+    probe.applyAntigravityCatalog(antigravityCatalog);
     await probeModel(probe, value.config, AbortSignal.any([timeout, cancel.signal]));
 
     return { ok: true, config: value.config, key: value.key, elapsed: performance.now() - started, credential };
   } catch (error) {
     if (cancel.signal.aborted) return { ok: false, cancelled: true };
     const raw = error instanceof Error ? error.message : String(error);
+    const timedOut = timeout.aborted;
+    const reason = antigravity
+      ? timedOut ? "等待 Antigravity 响应超时，请重试。" : plainError(raw, "无法连接 Antigravity。")
+      : timedOut ? TEST_TIMEOUT_REASON() : explainFailure(raw);
 
     return {
       ok: false,
-      reason: timeout.aborted ? TEST_TIMEOUT_REASON() : explainFailure(raw),
-      timedOut: timeout.aborted,
-      raw: timeout.aborted ? undefined : raw,
-      definite: !timeout.aborted && rejectsConfig(raw),
+      reason, timedOut,
+      raw: timedOut ? undefined : raw,
+      definite: !timedOut && rejectsConfig(raw),
       config: value.config,
       key: value.key,
       credential,
@@ -861,6 +881,9 @@ async function finishSave(result: ProbeOk | ProbeFail): Promise<void> {
     try { await updateConnectionCheck(result.config, "failed", result.credential); }
     catch { return setStatus(modelStatus, "没有保存，输入已保留。测试状态保存失败，请重试。", "err"); }
   }
+  if (!result.ok && result.config?.provider === ANTIGRAVITY_ID) {
+    return setStatus(modelStatus, result.reason ?? "Antigravity 连接测试失败。", "err", result.raw);
+  }
   if (!result.ok && result.config?.provider === "openai-codex" && codexDiscoveryModels.includes(result.config.modelId)) {
     return setStatus(modelStatus, `新模型需要先通过连接测试：${result.reason ?? "服务商没有返回结果"}`, "err");
   }
@@ -897,7 +920,7 @@ async function finishSave(result: ProbeOk | ProbeFail): Promise<void> {
   openedConnection = value.config;
   if (value.config.provider === CUSTOM_PROVIDER_ID) openedBaseUrl = value.config.baseUrl ?? "";
   await reload();
-  openedCredential = credentials[value.config.provider] ? structuredClone(credentials[value.config.provider]) : undefined;
+  openedCredential = connectionCredential(value.config.provider);
   keyInput.value = "";
   changingKey = false;
   renderCredentialState();
@@ -908,7 +931,7 @@ async function finishSave(result: ProbeOk | ProbeFail): Promise<void> {
   else setStatus(modelStatus, `已保存，但尚未验证：${result.reason ?? "服务商暂时不可用"}。请稍后重新测试。`, "err", result.raw);
 }
 
-async function confirmDisconnect(action: "退出登录" | "删除密钥" | "移除连接"): Promise<boolean> {
+async function confirmDisconnect(action: "退出登录" | "删除密钥" | "移除连接" | "断开连接"): Promise<boolean> {
   if (!selected) return false;
   const id = selected.id;
   const consequences: string[] = [];
@@ -917,7 +940,8 @@ async function confirmDisconnect(action: "退出登录" | "删除密钥" | "移�
   if (backupConfig?.provider === id) consequences.push("备用模型将关闭");
   return confirmSettingsAction({
     title: `${action}？`,
-    description: `${labelOf(id)} 的登录信息或密钥会从这个浏览器删除。${consequences.length ? `${consequences.join("；")}。` : "之后需要重新连接才能使用。"}`,
+    description: (id === ANTIGRAVITY_ID ? "Chrome 将断开与本机 Antigravity 的连接。" : labelOf(id) + " 的登录信息或密钥会从这个浏览器删除。")
+      + (consequences.length ? consequences.join("，") + "。" : "之后需要重新连接才能使用。"),
     confirmLabel: action,
   });
 }
@@ -928,6 +952,7 @@ async function disconnectProvider(): Promise<boolean> {
   const result = await withModelSettings(async () => {
     const stored = await chrome.storage.local.get([INPROC_CONFIG_KEY, INPROC_FAST_CONFIG_KEY, INPROC_BACKUP_CONFIG_KEY]);
     const keys = [CONNECTION_PREFIX + id, ...(id === CUSTOM_PROVIDER_ID ? [CUSTOM_CATALOG_KEY] : [])];
+    if (id === ANTIGRAVITY_ID) keys.push(ANTIGRAVITY_CATALOG_KEY);
     const notes: string[] = [];
     if (modelConfig(stored[INPROC_CONFIG_KEY])?.provider === id) { keys.push(INPROC_CONFIG_KEY); notes.push("主模型已清空，到模型页重新选一个。"); }
     if (modelConfig(stored[INPROC_FAST_CONFIG_KEY])?.provider === id) { keys.push(INPROC_FAST_CONFIG_KEY); notes.push("快速模型已改回主模型。"); }
@@ -1043,37 +1068,91 @@ function onAuthPrompt(prompt: AuthPrompt): Promise<string> {
   });
 }
 
-async function startLogin(): Promise<void> {
+async function startLogin(hasNativePermission = false): Promise<void> {
   if (!selected?.oauthLabel || login) return;
   const providerId = selected.id;
   const attempt = new AbortController();
   login = attempt;
+  oauthFlow.hidden = true;
   oauthFlow.replaceChildren();
-  oauthState.textContent = "正在向服务商申请登录代码…";
+  oauthState.textContent = providerId === ANTIGRAVITY_ID ? "正在连接本机 Antigravity…" : "正在向服务商申请登录代码…";
   renderCredentialState();
   const interaction: AuthInteraction = { signal: attempt.signal, notify: onAuthEvent, prompt: onAuthPrompt };
 
   try {
-    await runtime.models.login(providerId, "oauth", interaction);
+    if (providerId === ANTIGRAVITY_ID) {
+      const allowed = hasNativePermission || await chrome.permissions.request({ permissions: ["nativeMessaging"] });
+      if (!allowed) throw new Error("请允许扩展与本机连接程序通信。");
+      attempt.signal.throwIfAborted();
+      const activation = await chrome.runtime.sendMessage({ type: CONNECTOR_ENABLE_MESSAGE, target: ANTIGRAVITY_ID }) as ConnectorEnableReply | undefined;
+      attempt.signal.throwIfAborted();
+      if (activation?.state === "restarting" || activation?.state === "busy") {
+        if (login !== attempt) return;
+        login = null;
+        renderCredentialState();
+        oauthState.textContent = activation.state === "restarting"
+          ? "正在重启 By Your Side 以启用本机通信，侧栏会关一下，对话都在。"
+          : "已允许本机通信。当前任务做完后，再点一次「用 Google 账号登录」即可重启并连接。";
+        return;
+      }
+      const catalog = await navigator.locks.request("antigravity-connect", { ifAvailable: true }, async lock => {
+        if (!lock) throw new Error("另一个设置窗口正在连接 Antigravity。");
+        const before = connectionCredential(providerId);
+        const next = await connectAntigravity(attempt.signal, url => onAuthEvent({ type: "auth_url", url }));
+        await withModelSettings(async () => {
+          attempt.signal.throwIfAborted();
+          const current = (await chrome.storage.local.get(ANTIGRAVITY_CATALOG_KEY))[ANTIGRAVITY_CATALOG_KEY];
+          attempt.signal.throwIfAborted();
+          if (JSON.stringify(before) !== JSON.stringify(current)) throw new Error("这个连接刚在别的窗口改过，请重试。");
+          await chrome.storage.local.set({ [ANTIGRAVITY_CATALOG_KEY]: next });
+        });
+        return next;
+      });
+      if (!attempt.signal.aborted && login === attempt && !catalog.models.some(model => model.id === modelInput.value.trim())) {
+        modelInput.value = catalog.current;
+      }
+    } else {
+      await runtime.models.login(providerId, "oauth", interaction);
+    }
     if (attempt.signal.aborted || login !== attempt) return;
     oauthFlow.replaceChildren();
     oauthFlow.hidden = true;
     login = null;
     await reload();
-    if (selected?.id === providerId) openedCredential = credentials[providerId] ? structuredClone(credentials[providerId]) : undefined;
+    if (selected?.id === providerId) openedCredential = connectionCredential(providerId);
     if (providerId === "openai-codex") void refreshCodexCatalog(true);
-    oauthState.textContent = "登录成功。";
+    oauthState.textContent = providerId === ANTIGRAVITY_ID ? "已连接，选择要使用的模型。" : "登录成功。";
   } catch (error) {
     if (login !== attempt) return;
     const cancelled = attempt.signal.aborted;
     login = null;
     renderCredentialState();
     oauthState.textContent = cancelled ? "已取消登录。" : `登录失败：${plainError(error, "请再试一次")}`;
+    if (!cancelled && providerId === ANTIGRAVITY_ID) {
+      oauthFlow.hidden = false;
+      oauthFlow.replaceChildren();
+      const reason = plainError(error, "");
+      const actions = document.createElement("div");
+      actions.className = "d-actions";
+      if (reason === ANTIGRAVITY_MISSING_HOST) {
+        flowLine("在终端运行连接程序安装命令后重试：");
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "btn";
+        copy.textContent = "复制安装命令";
+        copy.addEventListener("click", () => { void navigator.clipboard.writeText(ANTIGRAVITY_CONNECTOR_COMMAND).then(() => { copy.textContent = "已复制"; }); });
+        actions.append(copy, linkButton("查看安装说明", ANTIGRAVITY_CONNECTOR_URL));
+      } else {
+        actions.append(linkButton("安装 Antigravity CLI", ANTIGRAVITY_SETUP_URL), linkButton("查看连接说明", ANTIGRAVITY_CONNECTOR_URL));
+      }
+      oauthFlow.append(actions);
+    }
   }
 }
 
 async function logout(): Promise<void> {
-  if (await disconnectProvider()) oauthState.textContent = "已退出登录。";
+  const antigravity = selected?.id === ANTIGRAVITY_ID;
+  if (await disconnectProvider()) oauthState.textContent = antigravity ? "已断开 Antigravity。" : "已退出登录。";
 }
 
 async function saveVoiceKey(): Promise<void> {
@@ -1100,7 +1179,7 @@ function modelOptionGroups(current: InprocModelConfig | null): Array<HTMLOptGrou
     const saved = savedConnections.get(choice.id);
     if (!credentialNote(choice.id) && !(choice.id === CUSTOM_PROVIDER_ID && saved)) continue;
     const configs: InprocModelConfig[] = choice.models.map(modelId => ({ provider: choice.id, modelId }));
-    if (saved) configs.push(saved);
+    if (saved && (choice.id !== ANTIGRAVITY_ID || choice.models.includes(saved.modelId))) configs.push(saved);
     if (choice.id === CUSTOM_PROVIDER_ID && saved?.baseUrl) configs.push(...customModelIds(saved.baseUrl).map(modelId => ({ provider: choice.id, modelId, baseUrl: saved.baseUrl })));
     for (const selected of [config, fastConfig, backupConfig]) if (selected?.provider === choice.id) configs.push(selected);
     const group = document.createElement('optgroup');
@@ -1280,6 +1359,7 @@ async function measureSpeeds(list: Array<{ config: InprocModelConfig; role: stri
   const probe = createModelRuntime((id, credential) => (credential?.type === "oauth" ? writeCredential(id, credential) : undefined));
   await probe.credentials.load(credentials);
   await probe.applyCodexCatalog(codexCatalog);
+  probe.applyAntigravityCatalog(antigravityCatalog);
   const started = performance.now();
   const rows = list.map(({ config: c, role }) => {
     const row = document.createElement("div");
@@ -1391,6 +1471,8 @@ async function reloadSettings(): Promise<void> {
   }
   codexCatalog = stored[CODEX_CATALOG_KEY];
   await runtime.applyCodexCatalog(codexCatalog);
+  antigravityCatalog = stored[ANTIGRAVITY_CATALOG_KEY];
+  runtime.applyAntigravityCatalog(antigravityCatalog);
   customCatalog = readCustomCatalog(stored[CUSTOM_CATALOG_KEY]);
   runtime.applyCustomCatalog(customCatalog);
   const customBaseUrl = savedConnections.get(CUSTOM_PROVIDER_ID)?.baseUrl ?? "";
@@ -1836,7 +1918,7 @@ oauthLogin.addEventListener("click", () => void startLogin());
 oauthCancel.addEventListener("click", () => login?.abort());
 
 oauthLogout.addEventListener("click", () => void (async () => {
-  if (await confirmDisconnect("退出登录")) await logout();
+  if (await confirmDisconnect(selected?.id === ANTIGRAVITY_ID ? "断开连接" : "退出登录")) await logout();
 })());
 
 $("key-change").addEventListener("click", () => {
@@ -1876,9 +1958,11 @@ speechClear.addEventListener("click", () => void clearSpeechKey());
 bindToggle(speakToggle, PTT_SPEAK_RESULT, renderSpeechState);
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && ANTIGRAVITY_CATALOG_KEY in changes) { void reload(); return; }
   if (area === "local" && Object.keys(changes).some((k) => k === CODEX_CATALOG_KEY || k === CUSTOM_CATALOG_KEY || k === INPROC_CONFIG_KEY || k === INPROC_FAST_CONFIG_KEY || k === INPROC_BACKUP_CONFIG_KEY || k === INPROC_VOICE_KEY || k === INPROC_VOICE_MODEL_KEY || k === PTT_SPEECH_KEY || k === PTT_SPEAK_RESULT || k === STEP_VOICE_STORAGE_KEY || k === VOICE_PERSONA_STORAGE_KEY || k === SELECTION_BAR_KEY || k === READING_ALOUD_KEY || k === NUDGE_KEY || k === OPEN_THREADS_KEY || k === ATTENTION_CUES_KEY || k === ORB_STYLE_STORAGE_KEY || k === BROWSE_ON_KEY || k === MINI_APPS_KEY || k === TRANSLATION_STYLE_KEY || k === EDGE_ENTRY_KEY || k.startsWith(CONNECTION_PREFIX) || k.startsWith(INPROC_CREDENTIAL_PREFIX))) void reload();
 });
 
+const autoConnect = new URLSearchParams(location.search).get("connect");
 const showPage = mountSettingsNavigation(() => closeForm(false));
 $("connection-draft-return").addEventListener("click", () => {
   const id = connectionDrafts.keys().next().value;
@@ -1906,6 +1990,14 @@ for (const select of [mainSelect, fastSelect, backupSelect]) mountModelPicker(se
 form.remove();
 await reload();
 void refreshCodexCatalog();
+if (autoConnect === ANTIGRAVITY_ID) {
+  history.replaceState(null, "", `${location.pathname}${location.hash}`);
+  const choice = choiceOf(ANTIGRAVITY_ID);
+  if (choice) {
+    select(choice);
+    if (await chrome.permissions.contains({ permissions: ["nativeMessaging"] }).catch(() => false)) void startLogin(true);
+  }
+}
 
 const traceStatus = $("trace-status");
 
