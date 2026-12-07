@@ -2,6 +2,7 @@ import {
   createAssistantMessageEventStream, createProvider, getCurrentSystemPrompt, getCurrentTools, toToolDeclaration,
   type AssistantMessage, type ImageContent, type JsonObject, type Model, type StreamFunction, type TextContent, type ToolCall, type TranscriptContext,
 } from "@earendil-works/pi-ai";
+import { BUFFERED_TOOL_OUTPUT } from "../../../shared/timeouts.js";
 import { ANTIGRAVITY_ID, ANTIGRAVITY_PORT } from "./shared.js";
 
 export const ANTIGRAVITY_SETUP_URL = "https://antigravity.google/docs/getting-started?tab=cli";
@@ -154,7 +155,10 @@ const streamAntigravity: StreamFunction<"antigravity-acp"> = (model, context, op
     if (rendered || !allowed.size) return display(delta);
     buffered += delta;
     const candidate = buffered.trimStart();
-    if (TOOL_PREFIX.startsWith(candidate) || candidate.startsWith(TOOL_PREFIX)) return;
+    if (TOOL_PREFIX.startsWith(candidate) || candidate.startsWith(TOOL_PREFIX)) {
+      if (delta.trim()) void Promise.resolve(options?.onProviderStreamEvent?.(BUFFERED_TOOL_OUTPUT, model)).catch(() => {});
+      return;
+    }
     display(buffered);
     buffered = "";
   };
