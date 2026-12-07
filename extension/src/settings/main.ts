@@ -2,7 +2,7 @@ import { mountReadingVoice } from './reading-voice.js';
 import { mountDictationSettings } from "./dictation.js";
 import type { AuthEvent, AuthInteraction, AuthPrompt, Credential } from "@earendil-works/pi-ai";
 import { Check, ChevronDown, ChevronRight, CircleCheck, createElement as icon, KeyRound, Link, Play, Search, X } from "lucide";
-import { createModelRuntime, DEFAULT_MODELS, FEATURED_PROVIDERS, fetchCustomCatalog, omitCookies, PROBE_TIMEOUT_MS, probeModel, type ProviderChoice } from "../inproc/model-runtime.js";
+import { createModelRuntime, DEFAULT_MODELS, FEATURED_PROVIDERS, fetchCustomCatalog, fetchForModel, PROBE_TIMEOUT_MS, probeModel, type ProviderChoice } from "../inproc/model-runtime.js";
 import { CODEX_CATALOG_TTL_MS, codexIdentity, fetchCodexCatalog, readCodexCatalog } from "../inproc/codex-catalog.js";
 import { ANTIGRAVITY_CONNECTOR_COMMAND, ANTIGRAVITY_CONNECTOR_URL, ANTIGRAVITY_MISSING_HOST, ANTIGRAVITY_SETUP_URL, connectAntigravity, readAntigravityCatalog } from "../inproc/antigravity.js";
 import {
@@ -1396,7 +1396,7 @@ async function measureSpeeds(list: Array<{ config: InprocModelConfig; role: stri
       const model = probe.resolveModel(r.c);
       const [lowest] = thinkingProfile(model).levels;
       const stream = probe.models.streamSimple(model, { messages: [{ role: "user", content: SPEED_QUESTION, timestamp: Date.now() }] }, {
-        maxTokens: 2048, signal, fetch: omitCookies, headers: probe.headersFor(model), sessionId: probe.sessionId,
+        maxTokens: 2048, signal, fetch: fetchForModel(model), headers: probe.headersFor(model), sessionId: probe.sessionId,
         reasoning: lowest === "off" ? undefined : lowest,
         ...(model.api === "openai-codex-responses" ? { transport: "sse" as const } : {}),
       });

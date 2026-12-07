@@ -36,7 +36,14 @@ const NEEDS_EXTRA_CONFIG = new Set(["amazon-bedrock", "google-vertex", "azure", 
 
 const RETIRED_JEV_PROVIDER = "typesafe";
 
-export const omitCookies: typeof fetch = (input, init) => fetch(input, { ...init, credentials: "omit" });
+const omitCookies: typeof fetch = (input, init) => fetch(input, { ...init, credentials: "omit" });
+
+// WHY: pi-ai 的 google-generative-ai 与 google-vertex 适配器直接拒绝自定义 fetch，传入 omitCookies 会在发请求前报错。
+const NO_CUSTOM_FETCH_APIS = new Set<Api>(["google-generative-ai", "google-vertex"]);
+
+export function fetchForModel(model: Pick<Model<Api>, "api">): typeof fetch | undefined {
+  return NO_CUSTOM_FETCH_APIS.has(model.api) ? undefined : omitCookies;
+}
 
 export const FEATURED_PROVIDERS: ReadonlyArray<{ id: string; label: string; defaultModel: string }> = [
   { id: COMMANDCODE_PROVIDER_ID, label: "Command Code", defaultModel: "xiaomi/mimo-v2.6-flash" },
@@ -408,7 +415,7 @@ export async function probeModel(probe: ModelRuntime, config: InprocModelConfig,
 
   const reply = await probe.models.completeSimple(model, {
     messages: [{ role: "user", content: "Reply with the single word OK.", timestamp: Date.now() }],
-  }, { maxTokens: 256, signal, fetch: omitCookies, headers: probe.headersFor(model), sessionId: probe.sessionId, reasoning: lowest === "off" ? undefined : lowest });
+  }, { maxTokens: 256, signal, fetch: fetchForModel(model), headers: probe.headersFor(model), sessionId: probe.sessionId, reasoning: lowest === "off" ? undefined : lowest });
 
   if (reply.stopReason === "error" || reply.stopReason === "aborted") throw new Error(reply.errorMessage ?? "服务商返回错误");
 }
@@ -450,7 +457,7 @@ function createCoreModelPort(
   const withHeaders = (model: Model<Api>, options: Parameters<ModelPort["streamSimple"]>[2]) => {
     const headers = runtime.headersFor(model);
     const merged = {
-      ...options, fetch: omitCookies, ...(headers ? { headers: { ...options?.headers, ...headers } } : {}),
+      ...options, fetch: fetchForModel(model), ...(headers ? { headers: { ...options?.headers, ...headers } } : {}),
       ...(model.provider === COMMANDCODE_PROVIDER_ID && model.api === "anthropic-messages" ? { onPayload: withoutThinkingBlocks } : {}),
     };
 
