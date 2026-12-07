@@ -8,6 +8,8 @@ export const CONNECTOR_REOPEN_KEY = "connectorReopenSettings";
 
 export const CONNECTOR_ENABLE_MESSAGE = "connector-enable";
 
+export type ConnectorReopenTarget = "labs" | "antigravity";
+
 export type ConnectorEnableReply = { state: "connected" | "restarting" | "busy" };
 
 export const CONNECTOR_TASK_MAX_CHARS = 4000;

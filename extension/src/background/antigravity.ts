@@ -22,6 +22,10 @@ export function attachAntigravityHost(port: chrome.runtime.Port): boolean {
     if (native) return;
     if (!request || typeof request !== "object" || !("type" in request) ||
         request.type !== "prompt" && !(settings && request.type === "catalog")) return port.disconnect();
+    if (typeof chrome.runtime.connectNative !== "function") {
+      reply({ type: "error", message: "扩展刚获得本机通信权限，需要重启扩展后才能连接。" });
+      return;
+    }
     try {
       native = chrome.runtime.connectNative("com.byyourside.antigravity");
       native.onMessage.addListener(reply);

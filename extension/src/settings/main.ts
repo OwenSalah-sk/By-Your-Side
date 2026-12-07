@@ -1068,7 +1068,7 @@ function onAuthPrompt(prompt: AuthPrompt): Promise<string> {
   });
 }
 
-async function startLogin(): Promise<void> {
+async function startLogin(hasNativePermission = false): Promise<void> {
   if (!selected?.oauthLabel || login) return;
   const providerId = selected.id;
   const attempt = new AbortController();
@@ -1081,9 +1081,20 @@ async function startLogin(): Promise<void> {
 
   try {
     if (providerId === ANTIGRAVITY_ID) {
-      const allowed = await chrome.permissions.request({ permissions: ["nativeMessaging"] });
+      const allowed = hasNativePermission || await chrome.permissions.request({ permissions: ["nativeMessaging"] });
       if (!allowed) throw new Error("请允许扩展与本机连接程序通信。");
       attempt.signal.throwIfAborted();
+      const activation = await chrome.runtime.sendMessage({ type: CONNECTOR_ENABLE_MESSAGE, target: ANTIGRAVITY_ID }) as ConnectorEnableReply | undefined;
+      attempt.signal.throwIfAborted();
+      if (activation?.state === "restarting" || activation?.state === "busy") {
+        if (login !== attempt) return;
+        login = null;
+        renderCredentialState();
+        oauthState.textContent = activation.state === "restarting"
+          ? "正在重启 By Your Side 以启用本机通信，侧栏会关一下，对话都在。"
+          : "已允许本机通信。当前任务做完后，再点一次「用 Google 账号登录」即可重启并连接。";
+        return;
+      }
       const catalog = await navigator.locks.request("antigravity-connect", { ifAvailable: true }, async lock => {
         if (!lock) throw new Error("另一个设置窗口正在连接 Antigravity。");
         const before = connectionCredential(providerId);
@@ -1936,6 +1947,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && Object.keys(changes).some((k) => k === CODEX_CATALOG_KEY || k === CUSTOM_CATALOG_KEY || k === INPROC_CONFIG_KEY || k === INPROC_FAST_CONFIG_KEY || k === INPROC_BACKUP_CONFIG_KEY || k === INPROC_VOICE_KEY || k === INPROC_VOICE_MODEL_KEY || k === PTT_SPEECH_KEY || k === PTT_SPEAK_RESULT || k === STEP_VOICE_STORAGE_KEY || k === VOICE_PERSONA_STORAGE_KEY || k === SELECTION_BAR_KEY || k === READING_ALOUD_KEY || k === NUDGE_KEY || k === OPEN_THREADS_KEY || k === ATTENTION_CUES_KEY || k === ORB_STYLE_STORAGE_KEY || k === BROWSE_ON_KEY || k === MINI_APPS_KEY || k === TRANSLATION_STYLE_KEY || k === EDGE_ENTRY_KEY || k.startsWith(CONNECTION_PREFIX) || k.startsWith(INPROC_CREDENTIAL_PREFIX))) void reload();
 });
 
+const autoConnect = new URLSearchParams(location.search).get("connect");
 const showPage = mountSettingsNavigation(() => closeForm(false));
 $("connection-draft-return").addEventListener("click", () => {
   const id = connectionDrafts.keys().next().value;
@@ -1963,6 +1975,14 @@ for (const select of [mainSelect, fastSelect, backupSelect]) mountModelPicker(se
 form.remove();
 await reload();
 void refreshCodexCatalog();
+if (autoConnect === ANTIGRAVITY_ID) {
+  history.replaceState(null, "", `${location.pathname}${location.hash}`);
+  const choice = choiceOf(ANTIGRAVITY_ID);
+  if (choice) {
+    select(choice);
+    if (await chrome.permissions.contains({ permissions: ["nativeMessaging"] }).catch(() => false)) void startLogin(true);
+  }
+}
 
 const traceStatus = $("trace-status");
 
