@@ -221,12 +221,17 @@ function runAntigravityHost() {
     if (message.method !== "session/update" || !promptSession || message.params?.sessionId !== promptSession) return;
     const update = message.params.update;
     if (update?.sessionUpdate === "tool_call" || update?.sessionUpdate === "tool_call_update") {
-      fail("Antigravity 请求了本机工具。这个模型请求已停止。");
-    } else if (update?.sessionUpdate === "agent_message_chunk" && update.content?.type === "text" && typeof update.content.text === "string") {
-      outputSize += update.content.text.length;
+      return fail("Antigravity 请求了本机工具。这个模型请求已停止。");
+    }
+    const text = update?.content?.type === "text" ? update.content.text : undefined;
+    if (typeof text !== "string" || !text) return;
+    if (update.sessionUpdate === "agent_thought_chunk") {
+      if (text.trim()) send({ type: "progress" });
+    } else if (update.sessionUpdate === "agent_message_chunk") {
+      outputSize += text.length;
       if (outputSize > 512_000) return fail("Antigravity 回复超过长度上限。");
-      for (let index = 0; index < update.content.text.length; index += 32_000) {
-        send({ type: "delta", text: update.content.text.slice(index, index + 32_000) });
+      for (let index = 0; index < text.length; index += 32_000) {
+        send({ type: "delta", text: text.slice(index, index + 32_000) });
       }
     }
   };

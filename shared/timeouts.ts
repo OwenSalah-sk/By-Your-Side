@@ -8,7 +8,7 @@ export const MODEL_STALL_MID_STREAM_MS = 30_000;
 
 export const MODEL_HEDGE_MS = 8_000;
 
-export const BUFFERED_TOOL_OUTPUT = Symbol("buffered tool output");
+export const MODEL_STREAM_PROGRESS = Symbol("model stream progress");
 
 export const TOOL_DEFAULT_MS = 30_000;
 

@@ -2,7 +2,7 @@ import {
   createAssistantMessageEventStream, createProvider, getCurrentSystemPrompt, getCurrentTools, toToolDeclaration,
   type AssistantMessage, type ImageContent, type JsonObject, type Model, type StreamFunction, type TextContent, type ToolCall, type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { BUFFERED_TOOL_OUTPUT } from "../../../shared/timeouts.js";
+import { MODEL_STREAM_PROGRESS } from "../../../shared/timeouts.js";
 import { ANTIGRAVITY_ID, ANTIGRAVITY_PORT } from "./shared.js";
 
 export const ANTIGRAVITY_SETUP_URL = "https://antigravity.google/docs/getting-started?tab=cli";
@@ -140,6 +140,9 @@ const streamAntigravity: StreamFunction<"antigravity-acp"> = (model, context, op
   const text: TextContent = { type: "text", text: "" };
   let rendered = false;
   let buffered = "";
+  const reportProgress = () => {
+    void Promise.resolve(options?.onProviderStreamEvent?.(MODEL_STREAM_PROGRESS, model)).catch(() => {});
+  };
   const display = (delta: string) => {
     if (!delta) return;
     if (!rendered) {
@@ -156,7 +159,7 @@ const streamAntigravity: StreamFunction<"antigravity-acp"> = (model, context, op
     buffered += delta;
     const candidate = buffered.trimStart();
     if (TOOL_PREFIX.startsWith(candidate) || candidate.startsWith(TOOL_PREFIX)) {
-      if (delta.trim()) void Promise.resolve(options?.onProviderStreamEvent?.(BUFFERED_TOOL_OUTPUT, model)).catch(() => {});
+      if (delta.trim()) reportProgress();
       return;
     }
     display(buffered);
@@ -166,7 +169,8 @@ const streamAntigravity: StreamFunction<"antigravity-acp"> = (model, context, op
   async function run() {
     const prompt = encodePrompt(context, tools);
     const done = await requestNative({ type: "prompt", model: model.id, prompt }, signal, message => {
-      if (message.type === "delta" && typeof message.text === "string") acceptDelta(message.text);
+      if (message.type === "progress") reportProgress();
+      else if (message.type === "delta" && typeof message.text === "string") acceptDelta(message.text);
       return message.type === "done" ? message : undefined;
     });
     if (done.stopReason !== "end_turn" && done.stopReason !== "max_tokens") throw new Error("Antigravity 未完成回复。");

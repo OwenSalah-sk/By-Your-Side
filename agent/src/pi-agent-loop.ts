@@ -6,7 +6,7 @@ import type { ModelPort, ModelQueueOptions } from "./agent-loop.js";
 import type { ContextFitRecord } from "./context-fit.js";
 import type { ModelRequestObservation } from "./model-request-trace.js";
 import type { PiSessionPersistence } from "./pi-session-persistence.js";
-import { BUFFERED_TOOL_OUTPUT, MODEL_FIRST_EVENT_MS, MODEL_HEDGE_MS, MODEL_STALL_AFTER_START_MS, MODEL_STALL_MID_STREAM_MS } from "../../shared/timeouts.js";
+import { MODEL_FIRST_EVENT_MS, MODEL_HEDGE_MS, MODEL_STALL_AFTER_START_MS, MODEL_STALL_MID_STREAM_MS, MODEL_STREAM_PROGRESS } from "../../shared/timeouts.js";
 
 export interface PiAgentLoopOptions {
   models: ModelPort;
@@ -39,8 +39,8 @@ export function streamThrough(models: ModelPort, observe: (context: Parameters<S
     const level = effort?.(model);
     const options = level === undefined ? streamOptions : { ...streamOptions, reasoning: level === "off" ? undefined : level };
 
-    const withAccepted = (accepted: (bufferingToolOutput: boolean) => void): StreamOptions["onProviderStreamEvent"] => async (event, eventModel) => {
-      accepted(event === BUFFERED_TOOL_OUTPUT);
+    const withActivity = (activity: (progress: boolean) => void): StreamOptions["onProviderStreamEvent"] => async (event, eventModel) => {
+      activity(event === MODEL_STREAM_PROGRESS);
       await options?.onProviderStreamEvent?.(event, eventModel);
     };
 
@@ -49,7 +49,7 @@ export function streamThrough(models: ModelPort, observe: (context: Parameters<S
       await options?.onResponse?.(response, responseModel);
     };
 
-    return withFirstEventDeadline(model, options?.signal, firstEventTimeoutMs ?? firstEventTimeout(model) ?? MODEL_FIRST_EVENT_TIMEOUT_MS, hedgeAfter(model) ?? MODEL_HEDGE_MS, (signal, accepted, hedge, onQueued) => models.streamSimple(model as never, context as never, { ...options, signal, onProviderStreamEvent: withAccepted(accepted), onResponse: withResponse(!hedge), ...(onQueued ? { onQueued } : {}) } as never), onCut, onHedge);
+    return withFirstEventDeadline(model, options?.signal, firstEventTimeoutMs ?? firstEventTimeout(model) ?? MODEL_FIRST_EVENT_TIMEOUT_MS, hedgeAfter(model) ?? MODEL_HEDGE_MS, (signal, activity, hedge, onQueued) => models.streamSimple(model as never, context as never, { ...options, signal, onProviderStreamEvent: withActivity(activity), onResponse: withResponse(!hedge), ...(onQueued ? { onQueued } : {}) } as never), onCut, onHedge);
   }) as StreamFn;
 }
 
@@ -57,7 +57,7 @@ export type ModelHedgeRecord =
   | { type: "model_hedge"; model: string; hedgeMs: number }
   | { type: "model_hedge_winner"; model: string; winner: "first" | "hedge" | "none"; firstEventMs: number | null; hedgeError?: string };
 
-function withFirstEventDeadline(model: Model<Api>, outer: AbortSignal | undefined, timeoutMs: number, hedgeMs: number, start: (signal: AbortSignal, onProviderStreamEvent: (bufferingToolOutput: boolean) => void, hedge: boolean, onQueued?: ModelQueueOptions["onQueued"]) => AssistantMessageEventStream, onCut?: (cut: () => boolean, live: boolean) => void, onHedge?: (record: ModelHedgeRecord) => void): AssistantMessageEventStream {
+function withFirstEventDeadline(model: Model<Api>, outer: AbortSignal | undefined, timeoutMs: number, hedgeMs: number, start: (signal: AbortSignal, onProviderStreamEvent: (progress: boolean) => void, hedge: boolean, onQueued?: ModelQueueOptions["onQueued"]) => AssistantMessageEventStream, onCut?: (cut: () => boolean, live: boolean) => void, onHedge?: (record: ModelHedgeRecord) => void): AssistantMessageEventStream {
   type Attempt = { controller: AbortController; phase: "pending" | "started" | "inactive"; hedge: boolean; held: AssistantMessageEvent[] };
 
   const name = `${model.provider}/${model.id}`;
@@ -147,13 +147,17 @@ function withFirstEventDeadline(model: Model<Api>, outer: AbortSignal | undefine
     if (outer?.aborted) attempt.controller.abort();
     attempts.push(attempt);
 
-    const accepted = (bufferingToolOutput: boolean) => {
-      if (attempt.phase === "inactive" || winner || phase !== "open") return;
-      if (!bufferingToolOutput && attempt.phase !== "pending") return;
+    const activity = (progress: boolean) => {
+      if (attempt.phase === "inactive" || phase !== "open") return;
+      if (winner) {
+        if (winner === attempt && progress) alive();
+        return;
+      }
+      if (!progress && attempt.phase !== "pending") return;
       attempt.phase = "started";
 
-      const remaining = bufferingToolOutput ? MODEL_STALL_MID_STREAM_MS : hedge ? MODEL_STALL_AFTER_START_MS : Math.min(timeoutMs, MODEL_STALL_AFTER_START_MS);
-      const next = { at: Date.now() + remaining, message: bufferingToolOutput ? idleMessage : acceptedMessage };
+      const remaining = progress ? MODEL_STALL_MID_STREAM_MS : hedge ? MODEL_STALL_AFTER_START_MS : Math.min(timeoutMs, MODEL_STALL_AFTER_START_MS);
+      const next = { at: Date.now() + remaining, message: progress ? idleMessage : acceptedMessage };
       if (hedge) hedgeDeadline = next;
       else deadline = next;
       arm();
@@ -161,7 +165,7 @@ function withFirstEventDeadline(model: Model<Api>, outer: AbortSignal | undefine
 
     let source: AssistantMessageEventStream;
 
-    try { source = start(attempt.controller.signal, accepted, hedge, onQueued); } catch (error) {
+    try { source = start(attempt.controller.signal, activity, hedge, onQueued); } catch (error) {
       attempt.phase = "inactive";
 
       if (!hedge) {
