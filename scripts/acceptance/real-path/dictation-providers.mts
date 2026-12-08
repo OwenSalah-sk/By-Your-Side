@@ -41,7 +41,7 @@ const choose = async (value: string) => {
 const save = async () => { await click(settings, "#dictation-save"); await until(async () => String(await text("#dictation-status")).startsWith("已保存") || undefined, 3000, "保存识别设置"); };
 const draft = () => rp.evaluate(panel, "document.querySelector('#input').value");
 try {
-  const target = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#voice`, background: true });
+  const target = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#tasks`, background: true });
   settings = await rp.attach(target.targetId);
   await until(async () => await rp.evaluate(settings, `!!document.querySelector('#dictation-provider')`) || undefined, 15000, "设置页");
   await rp.evaluate(settings, `chrome.storage.local.set({inproc_voice_key:'voice-isolation-sentinel',inproc_model_config:{provider:'custom',modelId:'dictation-check',baseUrl:${JSON.stringify(model.baseUrl)}},'inproc_cred:custom':{type:'api_key',key:'local-only',env:{SIDEAGENT_CUSTOM_ENDPOINT:${JSON.stringify(model.baseUrl)}}}})`);
@@ -62,7 +62,7 @@ try {
   await rp.screenshot(settings, join(out, "02-stepfun-saved.png"));
   checked.push(unavailable ? "Step Plan 真实服务不可用提示与保存，语音对话凭据未变" : "Step Plan 静音真实连接测试与保存，语音对话凭据未变");
   if (unavailable) unverified.push("Step Plan 当前凭据返回 model_invalid，真实识别成功路径未通过");
-  const secondTarget = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#voice`, newWindow: true, background: true });
+  const secondTarget = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#tasks`, newWindow: true, background: true });
   const second = await rp.attach(secondTarget.targetId);
   await until(async () => await rp.evaluate(second, `document.querySelector('#dictation-provider')?.value === 'stepfun'`) || undefined, 15000, "另一窗口重新读取设置");
   checked.push("另一窗口打开后选择仍为 Step Plan");

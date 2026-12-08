@@ -65,7 +65,7 @@ const start = async () => {
 };
 try {
   await rp.cdp.send("Target.createTarget", { url: "https://example.com", background: true });
-  const target = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#voice`, background: true });
+  const target = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#tasks`, background: true });
   settings = await rp.attach(target.targetId);
   await until(async () => await rp.evaluate(settings, "!!document.querySelector('#dictation-provider')") || undefined, 15000, "听写设置页");
   await observe(settings);

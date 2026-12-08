@@ -189,7 +189,7 @@ try {
   panelSession = panel;
   await rp.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, panel);
   const sharedVoiceKey = process.argv.includes("--shared-voice-key");
-  await rp.evaluate(panel, `chrome.storage.local.set(${JSON.stringify(sharedVoiceKey ? modelStorageItems(plan) : { ...modelStorageItems(plan), inproc_voice_key: voiceKey, ...(planVoice ? { inproc_voice_model: 'stepaudio-2.5-realtime' } : {}) })}).then(() => true)`);
+  await rp.evaluate(panel, `chrome.storage.local.set(${JSON.stringify({ ...(sharedVoiceKey ? modelStorageItems(plan) : { ...modelStorageItems(plan), inproc_voice_key: voiceKey, ...(planVoice ? { inproc_voice_model: 'stepaudio-2.5-realtime' } : {}) }), lab_voice_chat: true })}).then(() => true)`);
   await until(async () => {
     const state = await rp.evaluate(panel, PANEL_STATE) as PanelState;
 

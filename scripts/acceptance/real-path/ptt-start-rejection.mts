@@ -8,6 +8,10 @@ const out=resolve(REPO,'out/acceptance/real-path',`${Date.now()}-ptt-start-rejec
 await mkdir(out,{recursive:true});
 const server=createServer((q,r)=>r.end('<html><body><h1>Voice failure probe</h1></body></html>'));await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
 const rp=await launchRealPath();
+const sw=await rp.attach((await until(()=>rp.serviceWorker(),15000,'service worker')).targetId);
+await until(async()=>await rp.evaluate(sw,"typeof chrome==='object'&&!!chrome.storage").catch(()=>false),15000,'扩展后台就绪');
+await until(async()=>await rp.evaluate(sw,"chrome.storage.local.get('lab_ptt').then(s=>'lab_ptt' in s)"),15000,'旧设置迁移完成');
+await rp.evaluate(sw,`chrome.storage.local.set({lab_ptt:true}).then(()=>true)`);
 const contexts:any[]=[];
 rp.cdp.onEvent('Runtime.executionContextCreated',(e:any)=>contexts.push(e.params.context));
 try{

@@ -9,6 +9,7 @@ import { installMarginalia } from "./marginalia.js";
 import { installNudge } from "./nudge.js";
 import { installBrowseHabits } from "./browse-habits.js";
 import { installMemoryBackup } from "./memory-backup.js";
+import { migrateVoiceLabs } from "./voice-labs-migration.js";
 import { installSkillPackages } from "./skill-packages.js";
 import type { NudgeCard } from "../shared/nudge.js";
 import { installPageInteractions } from "./page-interactions.js";
@@ -241,6 +242,7 @@ const nudge = installNudge({
 });
 
 installMemoryBackup();
+void migrateVoiceLabs().catch(() => {});
 const browseHabits = installBrowseHabits({ send: message => transport.sendClientMessage(message), selected: () => selectedConversationId, panelShows: id => [...connectedPanels].some(port => panelConversation(port) === id) });
 
 let conversationSummaries: import("../../../shared/protocol.js").ConversationSummary[] = [];
@@ -471,7 +473,7 @@ chrome.runtime.onMessage.addListener((raw: Partial<PttPageMessage> | undefined, 
   console.debug("[ptt] background_received", raw.phase, tabId);
   if (raw.phase === "start" && !(await readVoiceDictationKey()).key) {
    console.debug("[ptt] setup_required", tabId);
-   await chrome.tabs.create({ url: chrome.runtime.getURL(`settings.html?readingTab=${tabId}#voice`) });
+   await chrome.tabs.create({ url: chrome.runtime.getURL(`settings.html?readingTab=${tabId}#labs`) });
    console.debug("[ptt] setup_opened", tabId);
    sendResponse({ ok: false, reason: "failed", message: "请先配置网页语音。" });
    return;
