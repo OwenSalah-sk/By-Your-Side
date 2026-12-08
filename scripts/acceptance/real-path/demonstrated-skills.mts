@@ -13,15 +13,36 @@ const origin = `http://${host}`;
 const searches: Array<{ keyword: string; queue: string | null }> = [];
 let rearranged = false;
 let ambiguous = false;
-const site = createServer((req, res) => {
+let holdTickets: { waiting: boolean; release: () => void; ready: Promise<void> } | undefined;
+const reviewOnly = process.argv.includes("--review");
+const NEW_TURN = "新任务只回复一声收到";
+const NEW_ANSWER = "新任务收到。";
+const site = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", origin);
   const query = url.searchParams.get("keyword");
+  if (url.pathname === "/queue-result") {
+    const mode = url.searchParams.get("name");
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    res.end(mode === "same" ? "初始工单" : "已更新队列 " + mode);
+    return;
+  }
+  if (holdTickets && url.pathname === "/tickets" && !query) {
+    holdTickets.waiting = true;
+    await holdTickets.ready;
+  }
   if (query) searches.push({ keyword: query, queue: url.searchParams.get("queue") });
   const search = '<button id="search" type="submit">筛选</button>';
   const body = url.pathname === "/tickets"
     ? `<form method="get" id="filters"><label>关键词<input id="keyword" type="search" name="keyword"></label><label>队列<select id="queue" name="queue" size="2"><option value="a">队列 A</option><option value="b">队列 B</option></select></label>${search}${ambiguous ? search.replace('id="search"', 'id="other"') : ""}</form>
        <table id="results"><caption>工单列表</caption><tr><td>${query === "trial" ? "试跑工单 D17" : query === "current" ? "最新工单 D23" : query === "renamed" ? "改名后的工单 D24" : "示范工单 D12"}</td></tr></table>`
-    : '<a id="open" href="/tickets">打开工单</a>';
+    : url.pathname === "/async"
+      ? `<label>仅显示未关闭<input id="checkbox" type="checkbox"></label><label>本组<input id="radio" type="radio" name="group"></label>
+         <label>刷新队列<select id="async-queue" size="3"><option value="a">队列 A</option><option value="b">队列 B</option><option value="same">同样的列表</option></select></label>
+         <table id="results"><caption>工单列表</caption><tr><td>初始工单</td></tr></table>
+         <script>document.querySelector('#async-queue').addEventListener('change', async (e) => {
+           document.querySelector('#results td').textContent = await (await fetch('/queue-result?name=' + e.target.value)).text();
+         });</script>`
+      : '<a id="open" href="/tickets">打开工单</a>';
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="zh"><meta charset="utf-8"><title>工单练习</title><main>${rearranged ? '<p style="margin:100px 20px">新版工单页面</p>' : ""}${body}</main>`);
 });
 await new Promise<void>(done => site.listen(0, "127.0.0.1", done));
@@ -29,7 +50,10 @@ let sentToModel = "";
 const model = await startScriptedModel([{
   match: '"label":"打开工单"',
   steps: [{ text: JSON.stringify({ name: "查工单", purpose: "按关键词筛选工单并读取当前列表", steps: [0, 1, 2, 3, 4] }) }],
-}], undefined, payload => {
+}, {
+  match: '"label":"刷新队列"',
+  steps: [{ text: JSON.stringify({ name: "按队列查工单", purpose: "选择队列后读取工单", steps: [0, 1] }) }],
+}, { match: NEW_TURN, steps: [{ text: NEW_ANSWER }] }], undefined, payload => {
   for (const turn of payload.messages ?? []) {
     if (turn.role === "user" && typeof turn.content === "string" && turn.content.includes('"label":"打开工单"')) sentToModel = turn.content;
   }
@@ -69,14 +93,96 @@ const openManage = async () => {
   await rp.click(panel, ".pskill-manage-entry");
   await until(() => shown(panel, ".pskill-sheet"), 12_000, "我的技能");
 };
-const run = async (value: string, expected: string) => {
+const startRun = async (value: string) => {
   await openSlash();
   await until(() => shown(panel, "#pskill-menu .pskill-op"), 12_000, "当前站点的已保存技能出现");
   await rp.click(panel, "#pskill-menu .pskill-op");
   await setText('.pskill-clarify input[name="p2"]', value);
   await setText('.pskill-clarify input[name="p3"]', "队列 B");
   await rp.click(panel, ".pskill-clarify button.primary");
-  await until(async () => String(await rp.evaluate(panel, '[...document.querySelectorAll(".msg.skill-operation-result")].at(-1)?.textContent')).includes(expected), 25_000, expected);
+};
+const waitRun = (expected: string) =>
+  until(async () => String(await rp.evaluate(panel, '[...document.querySelectorAll(".msg.skill-operation-result")].at(-1)?.textContent')).includes(expected), 25_000, expected);
+const run = async (value: string, expected: string) => {
+  await startRun(value);
+  await waitRun(expected);
+};
+const beginRecording = async () => {
+  await openManage();
+  await clickLabel("示范操作");
+  await waitText(panel, ".pskill-sheet .pskill-note", "正在示范");
+};
+const pickResults = async () => {
+  await clickLabel("点选结果区域");
+  await waitText(panel, ".pskill-sheet .pskill-note", "请在网页上点一下");
+  await rp.click(work, "#results td");
+  await clickLabel("结束示范");
+};
+const review = async () => {
+  const failures: string[] = [];
+  const check = (ok: boolean, label: string) => {
+    console.log(`${ok ? "PASS" : "FAIL"} ${label}`);
+    if (!ok) failures.push(label);
+  };
+
+  stage = "新任务接手";
+  await go("/home");
+  const before = searches.length;
+  let resume!: () => void;
+  const ready = new Promise<void>(resolve => { resume = resolve; });
+  holdTickets = { waiting: false, release: resume, ready };
+  try {
+    await startRun("superseded");
+    await until(async () => holdTickets?.waiting, 15_000, "旧技能已打开慢网页");
+    await rp.focusForTyping(panel, "#input");
+    await rp.typeText(panel, NEW_TURN);
+    await rp.pressEnter(panel);
+    await until(() => rp.evaluate(panel, `[...document.querySelectorAll(".msg.assistant:not(.skill-operation-result)")].some(m => m.textContent.includes(${JSON.stringify(NEW_ANSWER)}))`), 20_000, "同一会话已收到新任务回答");
+  } finally {
+    holdTickets?.release();
+    holdTickets = undefined;
+  }
+  const oldSkill = await until(async () => {
+    const result = await rp.evaluate(panel, '([...document.querySelectorAll(".msg.skill-operation-result")].at(-1)?.querySelector("pre")?.textContent ?? "").trim()') as string;
+    return result && !result.includes("正在") ? result : "";
+  }, 25_000, "旧技能已结束");
+  check(searches.length === before && oldSkill.includes("停"), "新任务开始后旧技能停住，未提交旧查询");
+
+  stage = "复选和单选筛选";
+  for (const selector of ["#checkbox", "#radio"]) {
+    await go("/async");
+    await beginRecording();
+    await rp.click(work, selector);
+    await rp.click(work, "#async-queue option:nth-child(2)");
+    await waitText(work, "#results td", "已更新队列 b");
+    const status = await text(panel, ".pskill-sheet .pskill-note");
+    check(status.includes("复选框或单选按钮"), `${selector} 改动后明确结束示范（${status}）`);
+    await clickLabel("关闭");
+  }
+
+  stage = "异步查询结果";
+  await go("/async");
+  await beginRecording();
+  await rp.click(work, "#async-queue option:nth-child(2)");
+  await waitText(work, "#results td", "已更新队列 b");
+  await pickResults();
+  await waitText(panel, ".pskill-sheet ol", "刷新队列");
+  await go("/async");
+  const trial = async (option: string) => {
+    await setText(".pskill-sheet .pskill-field:nth-of-type(2) input", option);
+    await clickLabel("试跑");
+    return until(async () => {
+      const status = await text(panel, ".pskill-sheet .pskill-note");
+      if (!status.includes("正在试跑")) return { status, result: await text(panel, ".pskill-sheet pre") };
+    }, 20_000, "试跑结束");
+  };
+  const changing = await trial("队列 B");
+  check(changing.result.includes("已更新队列 b"), `试跑等待新的队列结果（${changing.result.trim()}）`);
+  await go("/async");
+  const unchanged = await trial("同样的列表");
+  check(unchanged.status.includes("确认结果已更新") && !unchanged.result.includes("初始工单"),
+    `网页一直显示原结果时不给出成功（${unchanged.status}）`);
+  assert.deepEqual(failures, [], "审核回归");
 };
 
 try {
@@ -118,65 +224,70 @@ try {
   await clickLabel("保存技能");
   await waitText(panel, ".pskill-sheet", "查工单");
 
-  rearranged = true;
-  await go("/home");
-  await clickLabel("关闭");
-  await run("current", "最新工单 D23");
-  assert.deepEqual(searches.at(-1), { keyword: "current", queue: "b" });
-  await rp.screenshot(panel, join(out, "run.png"));
+  if (reviewOnly) {
+    await clickLabel("关闭");
+    await review();
+  } else {
+    rearranged = true;
+    await go("/home");
+    await clickLabel("关闭");
+    await run("current", "最新工单 D23");
+    assert.deepEqual(searches.at(-1), { keyword: "current", queue: "b" });
+    await rp.screenshot(panel, join(out, "run.png"));
 
-  await openManage();
-  await rp.click(panel, "[data-package-config]");
-  await setText("[data-package-form] input[type=text], [data-package-form] input:not([type])", "复查工单");
-  await clickLabel("保存配置");
-  await waitText(panel, ".pskill-sheet", "复查工单");
-  assert.equal(await rp.evaluate(panel, 'document.querySelectorAll(".pskill-sheet [data-package-config]").length'), 1);
-  await clickLabel("关闭");
-  await rp.cdp.send("Target.closeTarget", { targetId: panelTarget });
-  await until(async () => !(await rp.targets()).some(target => target.targetId === panelTarget), 12_000, "原侧栏已经关闭");
-  panel = await rp.attach(await rp.openSidePanel());
-  await until(ready, 30_000, "重开侧栏");
-  await go("/home");
-  await run("renamed", "改名后的工单 D24");
-  await waitText(panel, ".skill-operation-result strong", "复查工单");
+    await openManage();
+    await rp.click(panel, "[data-package-config]");
+    await setText("[data-package-form] input[type=text], [data-package-form] input:not([type])", "复查工单");
+    await clickLabel("保存配置");
+    await waitText(panel, ".pskill-sheet", "复查工单");
+    assert.equal(await rp.evaluate(panel, 'document.querySelectorAll(".pskill-sheet [data-package-config]").length'), 1);
+    await clickLabel("关闭");
+    await rp.cdp.send("Target.closeTarget", { targetId: panelTarget });
+    await until(async () => !(await rp.targets()).some(target => target.targetId === panelTarget), 12_000, "原侧栏已经关闭");
+    panel = await rp.attach(await rp.openSidePanel());
+    await until(ready, 30_000, "重开侧栏");
+    await go("/home");
+    await run("renamed", "改名后的工单 D24");
+    await waitText(panel, ".skill-operation-result strong", "复查工单");
 
-  ambiguous = true;
-  await go("/home");
-  const before = searches.length;
-  await run("blocked", "2 个元素");
-  assert.equal(searches.length, before, "匹配到多个同名按钮时未提交");
-  await rp.screenshot(panel, join(out, "ambiguous.png"));
-  await rp.click(panel, ".skill-operation-result button.pskill-btn");
-  await waitText(panel, ".pskill-sheet .pskill-note", "请在网页上点一下正确的控件");
-  await rp.click(work, "#search");
-  await waitText(panel, ".pskill-sheet .pskill-note", "已更新这一步");
-  await setText(".pskill-sheet .pskill-field:nth-of-type(2) input", "trial");
-  await setText(".pskill-sheet .pskill-field:nth-of-type(3) input", "队列 B");
-  await clickLabel("试跑");
-  await waitText(panel, ".pskill-sheet pre", "试跑工单 D17");
-  await clickLabel("更新技能");
-  await waitText(panel, ".pskill-sheet", "复查工单");
-  await clickLabel("关闭");
-  await go("/home");
-  await run("renamed", "改名后的工单 D24");
-  stage = "打开第二个窗口";
-  const firstUrl = String(await rp.evaluate(work, "location.href"));
-  const openPanels = new Set((await rp.targets()).filter(target => target.url.includes("/sidepanel.html")).map(target => target.targetId));
-  const secondUrl = origin + "/home?window=second";
-  const secondWindow = Number(await rp.evaluate(panel, `chrome.windows.create({url:${JSON.stringify(secondUrl)},focused:false}).then(window => window.id)`));
-  const secondPage = await rp.attach((await until(async () => (await rp.targets()).find(target => target.url === secondUrl), 15_000, "第二个窗口")).targetId);
-  const panelUrl = `chrome-extension://${rp.extensionId}/sidepanel.html?window=${secondWindow}`;
-  await rp.evaluate(panel, `chrome.windows.create({url:${JSON.stringify(panelUrl)},type:"popup",width:480,height:750,focused:false}).then(() => true)`);
-  const secondPanel = await until(async () => (await rp.targets()).find(target => target.url === panelUrl), 15_000, "绑定第二个窗口的扩展面板");
-  panel = await rp.attach(secondPanel.targetId);
-  await rp.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, panel);
-  await until(ready, 30_000, "第二个窗口的面板就绪");
-  assert((await rp.targets()).some(target => openPanels.has(target.targetId)), "第一个窗口的侧栏仍然打开");
-  stage = "运行第二个窗口的技能";
-  await run("second", "示范工单 D12");
-  assert.equal(await rp.evaluate(work, "location.href"), firstUrl, "第二个窗口运行时原窗口页面保持原状");
-  assert.equal(await rp.evaluate(secondPage, 'new URL(location.href).searchParams.get("keyword")'), "second");
-  console.log("PASS 跨页点击、填写、选择，换条件读新结果，改名重开后运行，重名时修正目标，双窗口各自运行");
+    ambiguous = true;
+    await go("/home");
+    const before = searches.length;
+    await run("blocked", "2 个元素");
+    assert.equal(searches.length, before, "匹配到多个同名按钮时未提交");
+    await rp.screenshot(panel, join(out, "ambiguous.png"));
+    await rp.click(panel, ".skill-operation-result button.pskill-btn");
+    await waitText(panel, ".pskill-sheet .pskill-note", "请在网页上点一下正确的控件");
+    await rp.click(work, "#search");
+    await waitText(panel, ".pskill-sheet .pskill-note", "已更新这一步");
+    await setText(".pskill-sheet .pskill-field:nth-of-type(2) input", "trial");
+    await setText(".pskill-sheet .pskill-field:nth-of-type(3) input", "队列 B");
+    await clickLabel("试跑");
+    await waitText(panel, ".pskill-sheet pre", "试跑工单 D17");
+    await clickLabel("更新技能");
+    await waitText(panel, ".pskill-sheet", "复查工单");
+    await clickLabel("关闭");
+    await go("/home");
+    await run("renamed", "改名后的工单 D24");
+    stage = "打开第二个窗口";
+    const firstUrl = String(await rp.evaluate(work, "location.href"));
+    const openPanels = new Set((await rp.targets()).filter(target => target.url.includes("/sidepanel.html")).map(target => target.targetId));
+    const secondUrl = origin + "/home?window=second";
+    const secondWindow = Number(await rp.evaluate(panel, `chrome.windows.create({url:${JSON.stringify(secondUrl)},focused:false}).then(window => window.id)`));
+    const secondPage = await rp.attach((await until(async () => (await rp.targets()).find(target => target.url === secondUrl), 15_000, "第二个窗口")).targetId);
+    const panelUrl = `chrome-extension://${rp.extensionId}/sidepanel.html?window=${secondWindow}`;
+    await rp.evaluate(panel, `chrome.windows.create({url:${JSON.stringify(panelUrl)},type:"popup",width:480,height:750,focused:false}).then(() => true)`);
+    const secondPanel = await until(async () => (await rp.targets()).find(target => target.url === panelUrl), 15_000, "绑定第二个窗口的扩展面板");
+    panel = await rp.attach(secondPanel.targetId);
+    await rp.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, panel);
+    await until(ready, 30_000, "第二个窗口的面板就绪");
+    assert((await rp.targets()).some(target => openPanels.has(target.targetId)), "第一个窗口的侧栏仍然打开");
+    stage = "运行第二个窗口的技能";
+    await run("second", "示范工单 D12");
+    assert.equal(await rp.evaluate(work, "location.href"), firstUrl, "第二个窗口运行时原窗口页面保持原状");
+    assert.equal(await rp.evaluate(secondPage, 'new URL(location.href).searchParams.get("keyword")'), "second");
+    console.log("PASS 跨页点击、填写、选择，换条件读新结果，改名重开后运行，重名时修正目标，双窗口各自运行");
+  }
 } catch (error) {
   console.error(`失败阶段：${stage}`, (await rp.targets()).filter(target => target.type === "page").map(target => ({ targetId: target.targetId, title: target.title })));
   if (panel) await rp.screenshot(panel, join(out, "failure-panel.png")).catch(() => {});
