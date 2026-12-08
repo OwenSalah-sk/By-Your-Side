@@ -20,4 +20,4 @@ export type DemonstrationPageControl = { type: "web-demonstration-page"; id: str
 export type DemonstrationCapture =
   | { type: "web-demonstration-ready" }
   | { type: "web-demonstration-step"; id: string; step: DemonstratedStep }
-  | { type: "web-demonstration-blocked"; id: string };
+  | { type: "web-demonstration-blocked"; id: string; reason?: "toggle" };

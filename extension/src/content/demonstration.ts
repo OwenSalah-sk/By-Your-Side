@@ -86,7 +86,13 @@ export function installDemonstrationCapture(): () => boolean {
   const change = (event: Event): void => {
     if (!event.isTrusted || !(event.target instanceof Element) || event.target.closest(`[${OVERLAY_ATTR}]`)) return;
     if (event.target instanceof HTMLSelectElement) record(event.target, "select");
-    if (event.target instanceof HTMLInputElement && ["search", "text", "date", "number", "month", "week"].includes(event.target.type)) record(event.target, "fill");
+    if (!(event.target instanceof HTMLInputElement)) return;
+    if (event.target.type === "checkbox" || event.target.type === "radio") {
+      if (id) send({ type: "web-demonstration-blocked", id, reason: "toggle" });
+
+      return;
+    }
+    if (["search", "text", "date", "number", "month", "week"].includes(event.target.type)) record(event.target, "fill");
   };
 
   chrome.runtime.onMessage.addListener((message: DemonstrationPageControl, sender, respond) => {

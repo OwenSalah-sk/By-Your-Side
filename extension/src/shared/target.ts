@@ -411,7 +411,7 @@ export function resolveTargetSelector(kind: string, selector: string): Element {
       .filter(el => !target.attribute || el.getAttribute(target.attribute.key) === target.attribute.value);
     if (matches.length !== 1) throw new Error(matches.length
       ? `DEMONSTRATION_TARGET: 找到 ${matches.length} 个元素，无法确定「${target.label}」。`
-      : `DEMONSTRATION_TARGET: 找不到「${target.label}」。`);
+      : `DEMONSTRATION_TARGET: 未找到「${target.label}」。`);
     const el = matches[0]!;
     if (action === "read") return el;
 

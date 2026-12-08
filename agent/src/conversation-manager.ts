@@ -2501,17 +2501,30 @@ return true;}
   }
 
   private async withSkillTab<T>(entry: ConversationEntry, tabId: number | undefined, run: (runtime: import("./learned-operations.js").LearnedOperationRuntime) => Promise<T>): Promise<T> {
-    if (tabId === undefined || this.skillRuns.has(tabId) || entry.runtime.session.isStreaming() || entry.runtime.session.isHeld()) throw new Error("请结束当前操作，再从工作网页运行技能。");
+    const { runtime, summary } = entry;
+    const id = summary.id;
+    const session = runtime.session;
+    const busy = () => session.isStreaming() || session.isHeld() || this.pendingStarts.has(id);
+    if (tabId === undefined || this.skillRuns.has(tabId) || busy()) throw new Error("请结束当前操作，再从工作网页运行技能。");
+    const runId = this.getTaskProgress(id)?.runId;
+    const epoch = session.executionEpoch();
+    const assertCurrent = () => {
+      if (this.getTaskProgress(id)?.runId !== runId || session.executionEpoch() !== epoch || busy()) {
+        throw new Error("会话已接手其他操作，技能已停止。");
+      }
+    };
     this.skillRuns.add(tabId);
     const signal = AbortSignal.timeout(45_000);
     const program = randomUUID();
     const deadline = Date.now() + 45_000;
     const call: import("./learned-operations.js").LearnedOperationRuntime["call"] = (name, params) =>
-      entry.runtime.rpc.call(name, params, undefined, undefined, program, undefined, undefined, signal, deadline);
+      runtime.rpc.call(name, params, undefined, undefined, program, epoch, undefined, signal, deadline, assertCurrent);
     try {
       await call("dialog_info", { tabId });
+      const result = await run({ call, signal, tabId });
+      assertCurrent();
 
-      return await run({ call, signal, tabId });
+      return result;
     } finally {
       this.skillRuns.delete(tabId);
     }

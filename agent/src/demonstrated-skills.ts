@@ -1,5 +1,5 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { demonstrationInputs, isDemonstrationLabel, isWebDemonstration, type DemonstrationPlan, type WebDemonstration } from "../../shared/demonstrated-skill.js";
+import { demonstrationInputs, isDemonstrationLabel, isWebDemonstration, type DemonstratedStep, type DemonstrationPlan, type WebDemonstration } from "../../shared/demonstrated-skill.js";
 import { isJsonObject, operationOrigin, type JsonObject, type JsonSchema, type LearnedOperationResult } from "../../shared/learned-operations.js";
 import { redactCredentialText } from "../../shared/untrusted.js";
 import type { LearnedOperationRuntime } from "./learned-operations.js";
@@ -31,6 +31,49 @@ export async function learnDemonstration(host: SideCallHost, model: Model<Api>, 
   return plan;
 }
 
+interface ResultReading {
+  text: string;
+  documentId?: string;
+}
+
+function targetFor(site: string, step: DemonstratedStep): string {
+  return "loc=demonstration:" + JSON.stringify({ site, step });
+}
+
+async function readResult(runtime: LearnedOperationRuntime, tabId: number, target: string, previous?: string): Promise<ResultReading> {
+  const result = await runtime.call("read_element", {
+    tabId, target, properties: ["visibleText"],
+    ...(previous === undefined ? {} : { expect: { property: "visibleText", notEquals: previous }, timeoutMs: 5_000 }),
+  });
+  if (!isJsonObject(result) || !isJsonObject(result.properties) || typeof result.properties.visibleText !== "string") throw new Error("没有读到点选的结果区域。");
+
+  return { text: result.properties.visibleText, ...(typeof result.documentId === "string" ? { documentId: result.documentId } : {}) };
+}
+
+async function beforeAction(runtime: LearnedOperationRuntime, tabId: number, target: string): Promise<ResultReading | null> {
+  try {
+    return await readResult(runtime, tabId, target);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("NOT_FOUND:")) return null;
+
+    throw error;
+  }
+}
+
+async function readUpdatedResult(runtime: LearnedOperationRuntime, tabId: number, target: string, before: ResultReading | null): Promise<string> {
+  const result = await readResult(runtime, tabId, target);
+  const documentChanged = !!before?.documentId && !!result.documentId && before.documentId !== result.documentId;
+  if (!before || documentChanged || before.text.trim() !== result.text.trim()) return result.text;
+
+  try {
+    return (await readResult(runtime, tabId, target, before.text)).text;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("NOT_READY:")) throw new Error("没能确认结果已更新，请检查网页后重试。");
+
+    throw error;
+  }
+}
+
 export async function runDemonstration(id: string, plan: WebDemonstration, input: JsonObject, runtime: LearnedOperationRuntime): Promise<LearnedOperationResult> {
   let completed = 0;
   const fail = (reason: string, repairStep?: number): LearnedOperationResult => ({
@@ -55,18 +98,15 @@ export async function runDemonstration(id: string, plan: WebDemonstration, input
       await runtime.call("navigate", { tabId, url: new URL(plan.startPath, plan.site).href, inPlace: true });
       await current(tabId);
     }
-    for (const [index, step] of plan.steps.entries()) {
+    const readStep = plan.steps.at(-1)!;
+    const actions = plan.steps.slice(0, -1);
+    let before: ResultReading | null = null;
+    for (const [index, step] of actions.entries()) {
       const at = await current(tabId);
-      const target = "loc=demonstration:" + JSON.stringify({ site: plan.site, step });
-      if (step.action === "read") {
-        const result = await runtime.call("read_element", { tabId, target });
-        await current(tabId);
-        if (!isJsonObject(result) || typeof result.text !== "string") throw new Error("没有读到点选的结果区域。");
-        const data = redactCredentialText(result.text).trim();
-
-        return { status: data ? "observed" : "empty", operationId: id, data, appliedInput: input, sourceUrl: at.url.origin + at.url.pathname, steps: completed + 1 };
+      if (index === actions.length - 1) {
+        before = await beforeAction(runtime, tabId, targetFor(plan.site, { ...readStep, path: at.url.pathname }));
       }
-
+      const target = targetFor(plan.site, step);
       const value = input[`p${index + 1}`];
       const params = { tabId, target };
       const result = step.action === "click" ? await runtime.call("click", { ...params, awaitPage: true })
@@ -76,7 +116,11 @@ export async function runDemonstration(id: string, plan: WebDemonstration, input
       completed++;
     }
 
-    return fail("没有要读取的结果。");
+    const data = redactCredentialText(await readUpdatedResult(runtime, tabId, targetFor(plan.site, readStep), before)).trim();
+    const after = await current(tabId);
+    if (after.url.pathname !== readStep.path) throw new Error("网页已切换，无法确认技能结果。");
+
+    return { status: data ? "observed" : "empty", operationId: id, data, appliedInput: input, sourceUrl: after.url.origin + after.url.pathname, steps: completed + 1 };
   } catch (cause) {
     const label = plan.steps[completed]?.target.label;
     const reason = cause instanceof Error ? cause.message : String(cause);

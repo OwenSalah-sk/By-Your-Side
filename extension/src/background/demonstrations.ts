@@ -84,7 +84,8 @@ export function installDemonstrations(busy: (tabId: number) => boolean): void {
     }
     if (message?.id !== capture.id) return;
     if (message.type === "web-demonstration-blocked") {
-      if (capture.picking && !capture.repair) {
+      if (message.reason === "toggle") end(tabId, capture, { type: "error", message: "示范暂不支持复选框或单选按钮。已结束这次示范。" });
+      else if (capture.picking && !capture.repair) {
         capture.picking = false;
         tell(capture.port, { type: "error", message: "请点一个可唯一识别的结果区域。" });
       } else end(tabId, capture, { type: "error", message: "这一步涉及提交或无法唯一定位，可以回到网页起点重新示范。" });

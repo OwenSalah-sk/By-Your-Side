@@ -4,7 +4,10 @@ export type ElementProperty = typeof ELEMENT_PROPERTIES[number];
 
 export type ElementValue = string | number | boolean;
 
-type ElementExpectation = { property: ElementProperty; equals: ElementValue; contains?: never } | { property: 'textContent' | 'visibleText' | 'value' | 'displayValue'; contains: string; equals?: never };
+type ElementExpectation =
+  | { property: ElementProperty; equals: ElementValue; contains?: never; notEquals?: never }
+  | { property: 'textContent' | 'visibleText' | 'value' | 'displayValue'; contains: string; equals?: never; notEquals?: never }
+  | { property: 'visibleText'; notEquals: string; equals?: never; contains?: never };
 
 export interface ElementReadOptions {
   properties?: ElementProperty[];
@@ -27,11 +30,13 @@ export function validateElementRead(options: ElementReadOptions): { properties: 
   if (expected !== undefined && (!expected || typeof expected !== 'object')) throw new Error('expect必须是明确的属性条件。');
 
   if (expected) {
-    if (!ELEMENT_PROPERTIES.includes(expected.property) || Object.keys(expected).some(k => !['property', 'equals', 'contains'].includes(k))) throw new Error('不支持的元素条件属性。');
+    if (!ELEMENT_PROPERTIES.includes(expected.property) || Object.keys(expected).some(k => !['property', 'equals', 'contains', 'notEquals'].includes(k))) throw new Error('不支持的元素条件属性。');
 
-    if (('equals' in expected) === ('contains' in expected)) throw new Error('expect须且只能指定equals或contains。');
+    if (['equals', 'contains', 'notEquals'].filter(mode => mode in expected).length !== 1) throw new Error('expect须且只能指定一种比较条件。');
 
-    if ('contains' in expected) {
+    if ('notEquals' in expected) {
+      if (expected.property !== 'visibleText' || typeof expected.notEquals !== 'string') throw new Error('notEquals仅用于可见文字。');
+    } else if ('contains' in expected) {
       if (!['textContent', 'visibleText', 'value', 'displayValue'].includes(expected.property) || typeof expected.contains !== 'string' || !expected.contains.length) throw new Error('contains仅用于非空textContent/visibleText/value/displayValue文字条件。');
     } else {
       const kind = ['textContent','visibleText','value','displayValue'].includes(expected.property) ? 'string' : ['currentTime','duration'].includes(expected.property) ? 'number' : 'boolean';
@@ -49,5 +54,7 @@ export function unsupportedPropertiesNote(unsupported: readonly string[]): strin
 }
 
 export function elementMatches(actual: ElementValue, expected: ElementExpectation): boolean {
+  if ('notEquals' in expected) return typeof actual === 'string' && actual.trim() !== expected.notEquals!.trim();
+
   return 'contains' in expected ? typeof actual === 'string' && actual.includes(expected.contains!) : actual === expected.equals;
 }

@@ -650,6 +650,7 @@ async function readElementInner(
       if (elementMatches(actual, expected)) return {tabId,target:target.normalized,...data,check:{matched:true as const,property:expected.property,elapsedMs:Date.now()-started}};
       const remaining = (params.timeoutMs ?? 0) - (Date.now() - started);
 
+      if (remaining <= 0 && 'notEquals' in expected) throw new Error('NOT_READY: 在等待时间内没有观察到可见结果更新。');
       if (remaining <= 0) throw new Error(`NOT_READY: 条件未满足：${target.normalized} 的 ${expected.property} 当前为 ${JSON.stringify(actual).slice(0,200)}，期望 ${JSON.stringify(expected).slice(0,250)}；页面未被修改，未验证成功。`);
       await new Promise(resolve => setTimeout(resolve, Math.min(100, remaining)));
     }
