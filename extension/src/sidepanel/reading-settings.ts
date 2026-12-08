@@ -536,7 +536,7 @@ export function mountReadingSettings(host: ReadingSettingsHost): ReadingSettings
   head.append(title, closeBtn);
   if (host.inline) head.hidden = true;
 
-  const specimen = make("div", "msg assistant markdown reading-specimen");
+  const specimen = make("div", "markdown reading-specimen");
   specimen.setAttribute("aria-hidden", "true");
   specimen.innerHTML = SPECIMEN_HTML;
 

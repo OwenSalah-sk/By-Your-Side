@@ -20,6 +20,7 @@ interface PageCaptions {
   videos: number;
   tracks: CaptionTrack[];
   lists: Array<{ request: string; field: string; count: number }>;
+  timedtextUrls: string[];
   loginRequired: boolean;
   failed: string[];
 }
@@ -38,7 +39,7 @@ const READ_CAPTIONS = `(async () => {
   const title = String((youtube ? player?.videoDetails?.title : videoData?.title) ?? "");
   const pages = Array.isArray(videoData?.pages) ? videoData.pages : [];
   const partInfo = bilibili && pages.length > 1 ? { index: part, title: String(pages[part - 1]?.part ?? ""), count: pages.length } : null;
-  const out = { pageUrl: location.href, videoId, title: identityVerified ? title : "", part: identityVerified ? partInfo : null, identityVerified, videos: document.querySelectorAll("video").length, tracks: [], lists: [], failed: [], loginRequired: false };
+  const out = { pageUrl: location.href, videoId, title: identityVerified ? title : "", part: identityVerified ? partInfo : null, identityVerified, videos: document.querySelectorAll("video").length, tracks: [], lists: [], timedtextUrls: [], failed: [], loginRequired: false };
   if ((youtube || bilibili) && !identityVerified) {
     out.failed.push('The current video does not match the available player data. Old player tracks were discarded.');
     return out;
@@ -56,8 +57,17 @@ const READ_CAPTIONS = `(async () => {
   }
   const PLAYER = /\\/x\\/player\\/(wbi\\/)?v2|\\/player\\/v\\d|timedtext|subtitle|caption/i;
   const LIST = /^(subtitles|captionTracks|captions|subtitle_list)$/i;
+  const resources = [...performance.getEntriesByType("resource")];
+  if (youtube) {
+    for (const e of resources) {
+      try {
+        const u = new URL(e.name, location.href);
+        if (u.origin === page.origin && u.pathname === "/api/timedtext" && u.searchParams.get("v") === videoId && u.searchParams.has("pot")) out.timedtextUrls.push(u.href);
+      } catch {}
+    }
+  }
   const seen = new Set();
-  for (const e of [...performance.getEntriesByType("resource")].reverse()) {
+  for (const e of resources.reverse()) {
     if (seen.size >= 4) break;
     if (!PLAYER.test(e.name) || seen.has(e.name) || !["xmlhttprequest", "fetch"].includes(e.initiatorType)) continue;
     const requestUrl = new URL(e.name, location.href);
@@ -109,8 +119,9 @@ function pageCaptions(value: unknown): PageCaptions {
   }).slice(0, 10);
 
   const part = record.part && typeof record.part === "object" ? record.part as Record<string, unknown> : null;
+  const timedtextUrls = array(record.timedtextUrls).filter((u): u is string => typeof u === "string" && u.length <= 8192 && /^https:\/\/www\.youtube\.com\/api\/timedtext\?/.test(u)).slice(-20); // WHY: hardcode-ok 仅接受来自 YouTube 官方 timedtext 路径的字幕地址，防止网页伪造任意外链。
 
-  return { pageUrl: typeof record.pageUrl === "string" ? record.pageUrl : "", videoId: typeof record.videoId === "string" ? record.videoId : null, title: text(record.title), part: part && Number.isSafeInteger(part.index) && Number.isSafeInteger(part.count) ? { index: Number(part.index), title: text(part.title), count: Number(part.count) } : null, identityVerified: record.identityVerified === true, videos: typeof record.videos === "number" ? record.videos : 0, tracks, lists, failed: array(record.failed).map(text).filter(Boolean).slice(0, 5), loginRequired: record.loginRequired === true };
+  return { pageUrl: typeof record.pageUrl === "string" ? record.pageUrl : "", videoId: typeof record.videoId === "string" ? record.videoId : null, title: text(record.title), part: part && Number.isSafeInteger(part.index) && Number.isSafeInteger(part.count) ? { index: Number(part.index), title: text(part.title), count: Number(part.count) } : null, identityVerified: record.identityVerified === true, videos: typeof record.videos === "number" ? record.videos : 0, tracks, lists, timedtextUrls, failed: array(record.failed).map(text).filter(Boolean).slice(0, 5), loginRequired: record.loginRequired === true };
 }
 
 function report(found: PageCaptions): string {
@@ -137,7 +148,7 @@ function report(found: PageCaptions): string {
   return lines.join("\n");
 }
 
-export async function videoCaptions(params: { tabId?: number }, sessionId: string = LEAD_SESSION_ID): Promise<{ text: string; tabId: number; tracks: number; lists: number; loginRequired: boolean; sourceUrl: string; videoId: string | null; title: string; part: PageCaptions["part"]; identityVerified: boolean; captionTracks: CaptionTrack[] }> {
+export async function videoCaptions(params: { tabId?: number }, sessionId: string = LEAD_SESSION_ID): Promise<{ text: string; tabId: number; tracks: number; lists: number; loginRequired: boolean; sourceUrl: string; videoId: string | null; title: string; part: PageCaptions["part"]; identityVerified: boolean; captionTracks: CaptionTrack[]; timedtextUrls: string[] }> {
   const tab = await resolveReadableTab(params.tabId, sessionId);
 
   if (tab.id == null) throw new Error("工作标签页无效");
@@ -150,9 +161,10 @@ export async function videoCaptions(params: { tabId?: number }, sessionId: strin
     found.part = null;
     found.tracks = [];
     found.lists = [];
+    found.timedtextUrls = [];
     found.loginRequired = false;
     found.failed.push("The page changed while reading captions; the old result was discarded.");
   }
 
-  return { text: report(found), tabId: tab.id, tracks: found.tracks.length, lists: found.lists.length, loginRequired: found.loginRequired, sourceUrl: found.pageUrl, videoId: found.videoId, title: found.title, part: found.part, identityVerified: found.identityVerified, captionTracks: found.tracks };
+  return { text: report(found), tabId: tab.id, tracks: found.tracks.length, lists: found.lists.length, loginRequired: found.loginRequired, sourceUrl: found.pageUrl, videoId: found.videoId, title: found.title, part: found.part, identityVerified: found.identityVerified, captionTracks: found.tracks, timedtextUrls: found.timedtextUrls };
 }
