@@ -8,7 +8,7 @@ import { runJob, killLive, slugOf } from "./job.mjs";
 import os from "node:os";
 import { judgeRun } from "./judge.mjs";
 import { startLadderSites } from "./ladder-sites.mjs";
-import { REPO, RUNS_DIR, TASKS_FILE } from "./paths.mjs";
+import { EVAL_DIR, REPO, RUNS_DIR, TASKS_FILE } from "./paths.mjs";
 
 export { writeSummary } from "./summary.mjs";
 
@@ -28,7 +28,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
 
   const models = arg("models", prev?.models?.join(",") ?? "zai-coding-cn/glm-5.3-flash").split(",");
   const all = readFileSync(TASKS_FILE, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-  const ids = arg("tasks", "") ? arg("tasks").split(",") : prev?.tasks ?? all.map((t) => t.id);
+  const readSplit = (name) => readFileSync(join(EVAL_DIR, "splits", `${name}.txt`), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  const splitArg = arg("split", "");
+  const splitIds = splitArg === "core" ? [...readSplit("train"), ...readSplit("heldout")] : splitArg ? readSplit(splitArg) : null;
+  const ids = arg("tasks", "") ? arg("tasks").split(",") : splitIds ?? prev?.tasks ?? all.map((t) => t.id);
 
   const tasks = ids.map((id) => {
     const t = all.find((x) => x.id === id);
@@ -53,7 +56,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     try {
       const r = JSON.parse(readFileSync(p, "utf8"));
 
-      return r.status !== "setup_error" && !isQuota(r) && !(!r.environment && (r.panel_messages ?? []).some((m) => /模型返回了空响应/.test(m.text)));
+      return r.status !== "setup_error" && r.status !== "setup_failed" && !isQuota(r) && !(!r.environment && (r.panel_messages ?? []).some((m) => /模型返回了空响应/.test(m.text)));
     } catch { return false; }
   };
 
@@ -129,7 +132,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
         try { rec = await runJob({ task, model, outDir, capMs, log, dryRun: process.argv.includes("--dry-run"), dist: arm ? arms[arm].dist : undefined }); }
         catch (e) { rec = { status: "error", errors: [`runner: ${e.message}`] }; }
 
-        const crashed = rec.status === "setup_error" || rec.environment?.kind === "model_empty" || (rec.errors ?? []).some((e) => /CDP pipe closed|chrome\/pipe died/.test(e));
+        const crashed = rec.status === "setup_error" || rec.status === "setup_failed" || rec.environment?.kind === "model_empty" || (rec.errors ?? []).some((e) => /CDP pipe closed|chrome\/pipe died/.test(e));
 
         if (!crashed || isQuota(rec)) break;
         log(`retry ${attempt + 1}/${retries} ${spec} ${task.id} (${rec.status}: ${(rec.errors ?? [])[0]?.split("\n")[0]?.slice(0, 100)})`);

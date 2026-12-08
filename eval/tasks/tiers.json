@@ -1,5 +1,5 @@
 {
-  "_doc": "评测题类别 → 能力档位（docs/ROADMAP.md 第 11 条）。target 为该档通过率目标。",
+  "_doc": "评测题类别 → 能力档位。target 为该档通过率目标；train 与 heldout 双集在全部 11 个类别上对称配平。",
   "tiers": {
     "1": {
       "name": "必须稳",

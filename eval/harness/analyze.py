@@ -40,10 +40,10 @@ def phases_of(runs, prompt):
                 model_first_text_s=sec(r['firstTextMs']), after_answer_s=sec(r['afterMs']), turns=r['turns'], continues=r['continues'])
 
 def speed_check(category, tr, verdict):
-    """过 / 不过 / 未量到；表里没有的类别、阈值为 null、环境类失败不判（None）。
+    """过 / 不过 / 未量到；表里没有的类别、阈值为 null、环境或准备类失败不判（None）。
     超时算不过。字段不存在（旧运行）是未量到；新运行字段为 null 表示一直没出回答，算不过。"""
     spec = LATENCY.get(category)
-    if not spec or spec.get('max_s') is None or verdict == 'environment': return None, None
+    if not spec or spec.get('max_s') is None or verdict in ('environment', 'setup_error'): return None, None
     field = METRIC_FIELD[spec['metric']]
     v = tr.get(field)
     if tr['status'] == 'timeout': return 'fail', v
@@ -86,10 +86,19 @@ PHASES = phase_breakdown([jf[:-5] + '.trace.jsonl' for jf, _ in result_files() i
 rows = {}
 for jf, slug in result_files():
     tr = json.load(open(jf))
-    if tr.get('status') == 'setup_error' or any('额度用完' in e for e in tr.get('errors', [])): continue
+    if any('额度用完' in e for e in tr.get('errors', [])): continue
     jpath = f'{RUN}/judge/{slug}/{tr["id"]}.json'
-    if not os.path.exists(jpath): continue
-    j = json.load(open(jpath))
+    if not os.path.exists(jpath):
+        if tr.get('status') in ('setup_error', 'setup_failed'):
+            j = {'verdict': 'setup_error', 'pass': None, 'reason': (tr.get('errors') or ['setup failed'])[0][:200], 'method': 'harness'}
+        else:
+            continue
+    else:
+        j = json.load(open(jpath))
+    if tr.get('status') in ('setup_error', 'setup_failed') and j.get('verdict') not in ('environment', 'setup_error'):
+        j = {**j, 'verdict': 'setup_error', 'pass': None}
+    elif tr.get('status') == 'error' and not (tr.get('final_answer_verbatim') or '').strip() and any(str(e).startswith('harness:') for e in tr.get('errors', [])) and j.get('verdict') not in ('environment', 'setup_error'):
+        j = {**j, 'verdict': 'setup_error', 'pass': None}
     tp = jf[:-5] + '.trace.jsonl'
     uc = usage_cost(tp) if os.path.exists(tp) else usage_cost(os.devnull)
     ph = phases_of(PHASES.get(tp), tr.get('typed_prompt') or tr.get('prompt') or TASKS[tr['id']].get('prompt'))
@@ -102,7 +111,7 @@ for jf, slug in result_files():
 
 models = sorted({m for (m, _) in rows})
 common = sorted(t for t in TASKS if models and all((m, t) in rows and rows[(m, t)]['verdict'] in ('pass', 'fail', 'undeterminable') for m in models))
-NO_SETUP = sorted(t for t in TASKS if TASKS[t].get('setup'))
+NO_SETUP = sorted(t for t in TASKS if TASKS[t].get('setup') and not TASKS[t].get('setup_steps') and not TASKS[t].get('before_turns'))
 cats = sorted({TASKS[t]['category'] for t in TASKS})
 PHASE_KEYS = ('trace_total_s', 'model_s', 'tool_s', 'other_s', 'model_first_text_s', 'after_answer_s')
 
@@ -145,7 +154,7 @@ def summarize(m, ids):
     rs = [rows[(m, t)] for t in ids if (m, t) in rows]
     if not rs: return None
     n = len(rs); p = sum(r['pass_'] for r in rs)
-    stats = [r for r in rs if r['verdict'] != 'environment']
+    stats = [r for r in rs if r['verdict'] not in ('environment', 'setup_error')]
     environment_tokens = sum(sum(r['tokens'].values()) for r in rs if r['verdict'] == 'environment')
     judged = [r for r in rs if r['verdict'] in ('pass', 'fail', 'undeterminable')]
     costs = [r['cost_usd'] for r in stats]; cost = sum(costs) if costs and all(c is not None for c in costs) else None
@@ -153,9 +162,9 @@ def summarize(m, ids):
     for c in cats:
         cr = [r for r in rs if r['category'] == c]
         cj = [r for r in cr if r['verdict'] in ('pass', 'fail', 'undeterminable')]
-        if cr: by_cat[c] = dict(n=len(cr), n_judged=len(cj), passed=sum(r['pass_'] for r in cr), pass_rate=(round(sum(r['pass_'] for r in cj) / len(cj), 3) if cj else None))
+        if cr: by_cat[c] = dict(n=len(cr), n_judged=len(cj), passed=sum(r['pass_'] for r in cr), setup_errors=sum(r['verdict'] == 'setup_error' for r in cr), pass_rate=(round(sum(r['pass_'] for r in cj) / len(cj), 3) if cj else None))
     mean = lambda k: round(statistics.mean(r['tokens'].get(k, 0) for r in stats), 1) if stats else None
-    return dict(environment_tokens=environment_tokens, environment=sum(r['verdict'] == 'environment' for r in rs), model=m, main_model=rs[0]['main_model'], fast_model=rs[0]['fast_model'], n=n, n_judged=len(judged), passed=p,
+    return dict(environment_tokens=environment_tokens, environment=sum(r['verdict'] == 'environment' for r in rs), setup_errors=sum(r['verdict'] == 'setup_error' for r in rs), model=m, main_model=rs[0]['main_model'], fast_model=rs[0]['fast_model'], n=n, n_judged=len(judged), passed=p,
         pass_rate=(round(p / len(judged), 3) if judged else None),
         undeterminable=sum(r['verdict'] == 'undeterminable' for r in rs), judge_errors=sum(r['verdict'] == 'judge_error' for r in rs),
         median_total_s=pct([r['total'] for r in stats], .5), p90_total_s=pct([r['total'] for r in stats], .9), median_first_output_s=pct([r['first'] for r in stats], .5),
@@ -190,7 +199,7 @@ for t in common:
                         reasons={m: rows[(m, t)]['reason'][:200] for m in models}))
 report['disagreements'] = dis
 report['failures'] = {m: [dict(task=t, category=rows[(m, t)]['category'], status=rows[(m, t)]['status'], verdict=rows[(m, t)]['verdict'], reason=rows[(m, t)]['reason'][:200])
-                          for t in sorted(t for (mm, t) in rows if mm == m) if not rows[(m, t)]['pass_'] and rows[(m, t)]['verdict'] != 'environment'] for m in models}
+                          for t in sorted(t for (mm, t) in rows if mm == m) if not rows[(m, t)]['pass_'] and rows[(m, t)]['verdict'] not in ('environment', 'setup_error')] for m in models}
 report['per_task'] = [dict(model=r['model'], task=r['task'], category=r['category'], pass_=r['pass_'], verdict=r['verdict'], status=r['status'], total_s=r['total'], first_s=r['first'],
                            first_text_s=r['first_text'], speed=r['speed'], speed_line=LATENCY.get(r['category']) if r['speed'] else None, phases=r['phases'],
                            n_steps=r['n_steps'], model_calls=r['model_calls'], side_calls=r['side_calls'], n_model_request=r['n_model_request'], n_effort_change=r['n_effort_change'],
@@ -203,7 +212,7 @@ for s in report['head_to_head'].values():
     if s: s['speed_pass_rate'] = s['speed']['pass_rate']
 for s in report['all_valid'].values():
     if s: s['speed_pass_rate'] = s['speed']['pass_rate']
-keys = ['n', 'environment', 'n_judged', 'passed', 'pass_rate', 'speed_pass_rate', 'undeterminable', 'judge_errors', 'median_total_s', 'p90_total_s', 'median_first_output_s', 'mean_tokens_input', 'mean_tokens_output', 'mean_tokens_cached',
+keys = ['n', 'environment', 'setup_errors', 'n_judged', 'passed', 'pass_rate', 'speed_pass_rate', 'undeterminable', 'judge_errors', 'median_total_s', 'p90_total_s', 'median_first_output_s', 'mean_tokens_input', 'mean_tokens_output', 'mean_tokens_cached',
         'mean_tokens_total', 'mean_model_calls', 'mean_side_calls', 'mean_cost_usd', 'cost_per_pass_usd', 'total_cost_usd', 'catalog_list_total_usd', 'timeouts']
 with open(f'{RUN}/report_models.csv', 'w', newline='') as f:
     w = csv.writer(f); w.writerow(['set', 'model'] + keys + [f'pass_rate:{c}' for c in cats])
