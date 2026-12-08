@@ -66,15 +66,14 @@ const shown = (session: string, selector: string) => rp.evaluate(session, `!!doc
 const text = (session: string, selector: string) => rp.evaluate(session, `document.querySelector(${JSON.stringify(selector)})?.textContent ?? ""`) as Promise<string>;
 const waitText = async (session: string, selector: string, value: string) =>
   until(async () => (await text(session, selector)).includes(value), 30_000, value);
-const clickLabel = async (label: string) => {
-  const n = await until(async () => {
-    const index = await rp.evaluate(panel, `[...document.querySelectorAll(".pskill-sheet button")].findIndex(x => x.textContent===${JSON.stringify(label)} && !x.disabled)`) as number;
-    return index >= 0 ? { index } : undefined;
-  }, 12_000, label);
-  await rp.evaluate(panel, `document.querySelectorAll(".pskill-sheet button")[${n.index}].dataset.testClick="true"`);
-  await rp.click(panel, '[data-test-click="true"]');
-  await rp.evaluate(panel, 'document.querySelector("[data-test-click]")?.removeAttribute("data-test-click")');
-};
+const clickLabel = (label: string) =>
+  until(() => rp.evaluate(panel, `(() => {
+    const button = [...document.querySelectorAll(".pskill-sheet button")].find(element =>
+      element.textContent === ${JSON.stringify(label)} && !element.disabled && element.getClientRects().length);
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`), 12_000, label);
 const go = async (path: string) => {
   await rp.cdp.send("Page.navigate", { url: origin + path }, work);
   await until(() => rp.evaluate(work, `location.pathname + location.search === ${JSON.stringify(path)} && document.readyState === "complete"`), 15_000, path);
@@ -155,6 +154,7 @@ const review = async () => {
     await rp.click(work, selector);
     await rp.click(work, "#async-queue option:nth-child(2)");
     await waitText(work, "#results td", "已更新队列 b");
+    await rp.screenshot(panel, join(out, `unsupported-${selector.slice(1)}.png`));
     const status = await text(panel, ".pskill-sheet .pskill-note");
     check(status.includes("复选框或单选按钮"), `${selector} 改动后明确结束示范（${status}）`);
     await clickLabel("关闭");
@@ -177,9 +177,11 @@ const review = async () => {
     }, 20_000, "试跑结束");
   };
   const changing = await trial("队列 B");
+  await rp.screenshot(panel, join(out, "async-updated.png"));
   check(changing.result.includes("已更新队列 b"), `试跑等待新的队列结果（${changing.result.trim()}）`);
   await go("/async");
   const unchanged = await trial("同样的列表");
+  await rp.screenshot(panel, join(out, "async-unchanged.png"));
   check(unchanged.status.includes("确认结果已更新") && !unchanged.result.includes("初始工单"),
     `网页一直显示原结果时不给出成功（${unchanged.status}）`);
   assert.deepEqual(failures, [], "审核回归");
