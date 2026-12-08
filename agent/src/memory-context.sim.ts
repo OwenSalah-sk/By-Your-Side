@@ -125,3 +125,32 @@ test("语义索引：重建中版本变化会继续构建最新快照", async ()
   release(); await flush();
   assert.deepEqual(started, [["snapshotA"], ["snapshotB"]]);
 });
+
+test("语义索引：切换网站停用不触发重建，撤销后立即按最新指纹召回；改正文仍重建并拒旧命中", async () => {
+  const { BackgroundSemanticIndex, memoryFingerprint } = await import("./semantic-index.js");
+  let builds = 0;
+  let stored = "";
+  const index = new BackgroundSemanticIndex({
+    warmup: async () => {},
+    replace: async documents => {
+      builds++;
+      stored = documents.find(doc => doc.id === memory.id)?.fingerprint ?? "";
+    },
+    recall: async () => stored ? [{ kind: "memory", id: memory.id, version: memory.version, fingerprint: stored, score: 0.95 }] : [],
+  });
+  await index.sync([memory], []); await flush();
+  assert.equal(builds, 1);
+  const disabled: MemoryEntry = { ...memory, notOnHosts: ["research.test"] };
+  await index.sync([disabled], []); await flush();
+  assert.equal(builds, 1);
+  const restored: MemoryEntry = { ...memory };
+  await index.sync([restored], []);
+  const hits = await index.select({ text: "rail query", url: "https://research.test/" });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0]!.fingerprint, memoryFingerprint(restored));
+  const edited: MemoryEntry = { ...memory, version: 2, text: "Updated rail experience" };
+  await index.sync([edited], []);
+  assert.deepEqual(await index.select({ text: "rail query", url: "https://research.test/" }), []);
+  await flush();
+  assert.equal(builds, 2);
+});

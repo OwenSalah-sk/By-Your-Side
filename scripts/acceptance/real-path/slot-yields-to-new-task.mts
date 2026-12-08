@@ -79,7 +79,7 @@ try {
   const continuations = () => model.requests.filter(r => r.rule === "[GOAL CHECK]" && r.step === 0);
 
   const send = async (text: string) => {
-    await rp.click(panel, "#input");
+    await rp.focusForTyping(panel, "#input");
     await rp.typeText(panel, text);
     await rp.pressEnter(panel);
   };
