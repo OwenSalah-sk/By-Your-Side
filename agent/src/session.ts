@@ -1,3 +1,5 @@
+import type { WebDemonstration } from "../../shared/demonstrated-skill.js";
+import { learnDemonstration } from "./demonstrated-skills.js";
 import { intactTranslationRequest, namedTranslationTargets, translationDestination, type TranslationIntent } from './translation-permission.js';
 import { calculationIssue, interfaceIssue } from "../../shared/answer-cards.js";
 import { programIssue } from "../../shared/ui-program.js";
@@ -271,6 +273,13 @@ export class BrowserAgentSession {
       content: JSON.stringify({ message: text, clauses: taskInputClauses(text), tasks: tasks.map(({ id, goal, state, revision }) => ({ id, goal: goal.slice(0,500), latestRequirement: goal.length > 500 ? goal.slice(-500) : undefined, state, revision })), recent: this.conversationSnapshot()?.conversationContext?.recentTurns.slice(-6) ?? [] }),
       timeoutMs: 12_000, maxTokens: 1000, retry: 'format', parse: raw => parseTaskRouting(raw, tasks, text),
     });
+  }
+
+  async learnWebDemonstration(demonstration: WebDemonstration) {
+    const host = this.sideHost(), model = this.modelRuntime?.fastModel?.() ?? this.session?.model;
+    if (!host || !model) throw new Error("请先连接模型，再学习网页操作。");
+
+    return learnDemonstration(host, model, demonstration);
   }
 
   async judgeReadingKind(selection: string): Promise<ReadingKind> {
@@ -2021,7 +2030,7 @@ return;}
     const store = this.learnedOperations;
     if (!store) return { status: "invalid_input", operationId: id, reason: "保存的网站做法当前不可用。", steps: 0 };
     const operation = await store.get(id);
-    if (!operation) return { status: "invalid_input", operationId: id, reason: "没有找到这个已保存做法；只能使用当前站点给出的编号。", steps: 0 };
+    if (!operation || operation.effect !== "read") return { status: "invalid_input", operationId: id, reason: "没有找到这个已保存做法；只能使用当前站点给出的编号。", steps: 0 };
     if (this.learnedOperationsFailed.runId === this.deliveryRunId() && this.learnedOperationsFailed.ids.has(id)) return { status: "unavailable", operationId: id, reason: "这个做法这一轮已经失败过，不再重试；请改用普通浏览器步骤。", steps: 0 };
     this.runTrace.record("learned_operations", { phase: "used", operationId: id, version: operation.format });
     const result = await runLearnedOperation(operation, input, runtime);

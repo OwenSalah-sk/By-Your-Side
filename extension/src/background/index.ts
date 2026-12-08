@@ -7,6 +7,7 @@ import { EDGE_TASK_ABORT, EDGE_TASK_STEER } from "../shared/edge-pill.js";
 import { installFloatCard } from "./float-card.js";
 import { installMarginalia } from "./marginalia.js";
 import { installNudge } from "./nudge.js";
+import { installDemonstrations } from "./demonstrations.js";
 import { installBrowseHabits } from "./browse-habits.js";
 import { installMemoryBackup } from "./memory-backup.js";
 import { installSkillPackages } from "./skill-packages.js";
@@ -248,6 +249,8 @@ let conversationSummaries: import("../../../shared/protocol.js").ConversationSum
 function broadcastConversations() { for (const port of connectedPanels) { const selected = panelConversation(port); try { port.postMessage({kind:"conversations",conversations:conversationSummaries,selectedConversationId:selected,resumeReading:reading.resumeOnOpen(selected)}); } catch {  } } }
 
 const controllers = new Map<string, ReturnType<typeof createConversationController>>();
+
+installDemonstrations(() => [...controllers.values()].some(controller => controller.running()));
 
 let connectionSnapshot: [ConnState, TransportKind | undefined, string?] = ["connecting", undefined];
 
