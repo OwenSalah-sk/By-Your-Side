@@ -116,7 +116,8 @@ export async function runSiteMethod(params: Fields, runtime: MethodRuntime): Pro
     const query = params.query.trim();
     const url = new URL(method.site === "youtube" ? "https://www.youtube.com/results" : method.site === "bilibili" ? "https://search.bilibili.com/all" : "https://x.com/search");
     url.searchParams.set(method.site === "youtube" ? "search_query" : method.site === "bilibili" ? "keyword" : "q", query);
-    const navigation = await call("navigate", { tabId, url: url.href });
+    // WHY: bilibili.search 从 www.bilibili.com 跨子域跳到 search.bilibili.com；不传 inPlace 会被 keepUserPage 另开后台页，导致后续 snapshot 仍读原页。
+    const navigation = await call("navigate", { tabId, url: url.href, inPlace: true });
     if (["timeout", "error_page", "download"].includes(String(navigation?.readiness))) return { ...base, status: "unavailable", reason: "The search page did not load normally.", navigation };
     const page = await call("snapshot", { tabId });
     const actual = typeof page?.url === "string" ? new URL(page.url) : null;
