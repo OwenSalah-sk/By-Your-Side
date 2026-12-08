@@ -106,6 +106,55 @@ interface ThinkingProfile {
   start?: ModelThinkingLevel;
 }
 
+export const QWEN_CHAT_TEMPLATE_LEVELS: ThinkingLevelMap = {
+  minimal: null, low: null, high: null, xhigh: null, max: null,
+};
+
+export function isCustomQwenThinkingModel(modelId: string): boolean {
+  return /(?:^|\/)qwen[34](?:[.-]|$)/i.test(modelId) && !/(?:^|[-_/.])instruct(?:$|[-_/.])/i.test(modelId);
+}
+
+export function hasQwenChatTemplate(model: Pick<Model<Api>, "api"> & { compat?: unknown }): boolean {
+  if (model.api !== "openai-completions" || !model.compat || typeof model.compat !== "object") return false;
+
+  return "thinkingFormat" in model.compat && model.compat.thinkingFormat === "qwen-chat-template";
+}
+
+function stripChatTemplateKwargs(body: string): string | null {
+  if (!body.includes("chat_template_kwargs")) return null;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !("chat_template_kwargs" in parsed)) return null;
+    const { chat_template_kwargs: _removed, ...rest } = parsed as Record<string, unknown>;
+    return JSON.stringify(rest);
+  } catch {
+    return null;
+  }
+}
+
+function isChatTemplateRejection(status: number, bodyText: string): boolean {
+  if (status !== 400 && status !== 422) return false;
+
+  return /chat_template_kwargs/i.test(bodyText)
+    || /extra[_ ]?(?:inputs?|fields?|params?).*not permitted|unrecognized request argument|unknown (?:field|parameter)|additional properties are not allowed/i.test(bodyText);
+}
+
+export function withChatTemplateFallback(baseFetch: typeof fetch, endpointKey: string, rejected: Set<string>): typeof fetch {
+  return async (input, init) => {
+    const body = typeof init?.body === "string" ? init.body : undefined;
+    const stripped = body ? stripChatTemplateKwargs(body) : null;
+    if (!stripped) return baseFetch(input, init);
+    if (rejected.has(endpointKey)) return baseFetch(input, { ...init, body: stripped });
+    const response = await baseFetch(input, init);
+    if (response.status !== 400 && response.status !== 422) return response;
+    const text = await response.clone().text().catch(() => "");
+    if (!isChatTemplateRejection(response.status, text)) return response;
+    rejected.add(endpointKey);
+
+    return baseFetch(input, { ...init, body: stripped });
+  };
+}
+
 export function thinkingProfile(model: Model<Api>): ThinkingProfile {
   const resolved = withMeasuredCapability(model);
   const supported = supportedThinkingLevels(resolved);
