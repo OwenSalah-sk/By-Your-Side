@@ -42,6 +42,8 @@ const site = createServer(async (req, res) => {
          <script>document.querySelector('#async-queue').addEventListener('change', async (e) => {
            document.querySelector('#results td').textContent = await (await fetch('/queue-result?name=' + e.target.value)).text();
          });</script>`
+      : url.pathname === "/overview" ? '<table id="results"><tr><td>工单概览</td></tr></table>'
+      : url.pathname === "/landing" ? '<a id="overview" href="/overview">打开概览</a>'
       : '<a id="open" href="/tickets">打开工单</a>';
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="zh"><meta charset="utf-8"><title>工单练习</title><main>${rearranged ? '<p style="margin:100px 20px">新版工单页面</p>' : ""}${body}</main>`);
 });
@@ -53,6 +55,9 @@ const model = await startScriptedModel([{
 }, {
   match: '"label":"刷新队列"',
   steps: [{ text: JSON.stringify({ name: "按队列查工单", purpose: "选择队列后读取工单", steps: [0, 1] }) }],
+}, {
+  match: '"label":"打开概览"',
+  steps: [{ text: JSON.stringify({ name: "查看工单概览", purpose: "打开工单概览", steps: [0, 1] }) }],
 }, { match: NEW_TURN, steps: [{ text: NEW_ANSWER }] }], undefined, payload => {
   for (const turn of payload.messages ?? []) {
     if (turn.role === "user" && typeof turn.content === "string" && turn.content.includes('"label":"打开工单"')) sentToModel = turn.content;
@@ -184,6 +189,17 @@ const review = async () => {
   await rp.screenshot(panel, join(out, "async-unchanged.png"));
   check(unchanged.status.includes("确认结果已更新") && !unchanged.result.includes("初始工单"),
     `网页一直显示原结果时不给出成功（${unchanged.status}）`);
+  await clickLabel("关闭");
+  stage = "新网页首次显示结果";
+  await go("/landing");
+  await beginRecording();
+  await rp.click(work, "#overview");
+  await waitText(work, "#results td", "工单概览");
+  await pickResults();
+  await waitText(panel, ".pskill-sheet ol", "打开概览");
+  await clickLabel("试跑");
+  await waitText(panel, ".pskill-sheet pre", "工单概览");
+  check(true, "操作前没有结果区域时仍能读取新网页");
   assert.deepEqual(failures, [], "审核回归");
 };
 
