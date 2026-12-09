@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isProviderThrottle, isUntranslatedSentence, restoreTranslationWhitespace, runPageTranslation, salvageTranslations, translateWithMemory, type TranslateBatch } from "./page-translation.js";
+import { isProviderThrottle, isUntranslatedSentence, needsTranslation, restoreTranslationWhitespace, runPageTranslation, salvageTranslations, translateWithMemory, translationModelBlocks, type TranslateBatch } from "./page-translation.js";
 import type { TranslationBlock, TranslationCommand, TranslationReceipt, TranslationSegment } from "../../shared/page-translation.js";
 import { providerConcurrency } from "../../shared/model-capabilities.js";
 
@@ -83,8 +83,8 @@ function makeThrottleError(msg = "429 Too Many Requests") {
   return Object.assign(new Error(`这批翻译未完成（error）：${msg}`), { stopReason: "error", throttled: isProviderThrottle(msg) });
 }
 
-test("adaptive concurrency starts at 8, caps first 4 batches at 2 blocks, and ramps cleanly to 24", async () => {
-  const page = makePage(240);
+test("adaptive concurrency starts at 12, caps first 4 batches at 2 blocks, and ramps cleanly to 36", async () => {
+  const page = makePage(360);
   const clock = new FakeClock();
   let active = 0;
   let peak = 0;
@@ -109,10 +109,10 @@ test("adaptive concurrency starts at 8, caps first 4 batches at 2 blocks, and ra
   const receipt = await run;
 
   assert.equal(receipt.remaining, 0);
-  assert.equal(receipt.translated, 240);
-  assert.equal(peak, 24);
+  assert.equal(receipt.translated, 360);
+  assert.equal(peak, 36);
   assert.deepEqual(page.collectMaxBlocks.slice(0, 6), [2, 2, 2, 2, undefined, undefined]);
-  assert.ok(activeHistory.slice(0, 8).every(n => n <= 8));
+  assert.ok(activeHistory.slice(0, 12).every(n => n <= 12));
 });
 
 test("strict maxConcurrent=1 coalesces wave-1 throttles into 1 event, converges to 1, and finishes page", async () => {
@@ -371,4 +371,102 @@ test("salvageTranslations allows elided inline segments like articles in multi-s
     { id: "8:1", text: "Fetch API" },
     { id: "8:2", text: "提供了一个 JavaScript 接口。" },
   ]), [inlineBlock]).size, 0);
+});
+
+test("needsTranslation skips valid JSON code blocks while preserving normal prose", () => {
+  const jsonText = '{\n  "permissions": {\n    "deny": ["Read(.env*)"],\n    "allow": ["Bash(git *)"]\n  }\n}';
+  const jsonArray = '["alpha", "beta"]';
+  const prose = "Use {permissions} to configure access rules.";
+
+  assert.equal(needsTranslation(jsonText), false);
+  assert.equal(needsTranslation(jsonArray), false);
+  assert.equal(needsTranslation(prose), true);
+
+  const block: TranslationBlock = { id: "1", segments: [{ id: "1:0", text: jsonText }] };
+  assert.deepEqual(translationModelBlocks([block]), []);
+  assert.deepEqual(restoreTranslationWhitespace([], [block]), [{ id: "1:0", text: jsonText }]);
+});
+
+test("runPageTranslation skips false retries for preserved inline terms and mixed-case tokens while keeping #933 sentence and standalone retries", async () => {
+  const blocks: TranslationBlock[] = [
+    {
+      id: "1",
+      segments: [
+        { id: "1:0", text: "SQLite is a replacement for " },
+        { id: "1:1", text: "Oracle" },
+        { id: "1:2", text: " with " },
+        { id: "1:3", text: "ACID" },
+        { id: "1:4", text: " guarantees." },
+      ],
+    },
+    { id: "2", segments: [{ id: "2:0", text: "GitHub" }] },
+    { id: "3", segments: [{ id: "3:0", text: "AbortController" }] },
+    { id: "4", segments: [{ id: "4:0", text: "Pricing" }] },
+    {
+      id: "5",
+      segments: [
+        { id: "5:0", text: "Translated intro. " },
+        { id: "5:1", text: "Este dominio está destinado al uso." },
+      ],
+    },
+    {
+      id: "6",
+      segments: [
+        { id: "6:0", text: "The " },
+        { id: "6:1", text: "Fetch API" },
+        { id: "6:2", text: " provides a JavaScript interface for accessing parts of the protocol" },
+      ],
+    },
+  ];
+  const done = new Set<string>();
+  const retriedBlocks: string[][] = [];
+
+  const call = async (command: TranslationCommand): Promise<TranslationReceipt> => {
+    const base = (): TranslationReceipt => ({
+      tabId: 1, document: "doc-1", language: "简体中文", mode: "bilingual", fontSize: null, fontFamily: "original",
+      translated: done.size, remaining: blocks.length - done.size, unsupported: 0, blocks: [],
+    });
+    if (command.action === "begin" || command.action === "settle") return base();
+    if (command.action === "apply") {
+      let applied = 0;
+      const bySeg = new Map((command.translations ?? []).map(s => [s.id, s.text]));
+      for (const b of blocks) {
+        if (!done.has(b.id) && b.segments.every(s => bySeg.has(s.id))) { done.add(b.id); applied++; }
+      }
+      return { ...base(), applied };
+    }
+    if (command.action === "collect") {
+      const skip = new Set(command.exclude ?? []);
+      const picked = blocks.filter(b => !done.has(b.id) && !skip.has(b.id));
+      return { ...base(), blocks: picked };
+    }
+    return base();
+  };
+
+  const translate: TranslateBatch = async (batch, _lang, _signal, meta) => {
+    if (meta?.retry) retriedBlocks.push(batch.map(b => b.id));
+    return batch.flatMap(b => b.segments.map(s => {
+      if (s.id === "1:0") return { id: s.id, text: "SQLite 可替代 " };
+      if (s.id === "1:2") return { id: s.id, text: " 并具备 " };
+      if (s.id === "1:4") return { id: s.id, text: " 保障。" };
+      if (s.id === "4:0") return { id: s.id, text: meta?.retry ? "定价" : "Pricing" };
+      if (s.id === "5:0") return { id: s.id, text: "已译导语。" };
+      if (s.id === "6:0") return { id: s.id, text: "" };
+      if (s.id === "6:2") return { id: s.id, text: meta?.retry ? "提供用于访问协议各部分的 JavaScript 接口" : s.text };
+      return { id: s.id, text: s.text };
+    }));
+  };
+
+  const receipt = await runPageTranslation({ action: "translate" }, call, translate, new AbortController().signal, {
+    concurrency: 1, settle: async () => {},
+  });
+
+  assert.deepEqual(retriedBlocks, [["4", "5", "6"]]);
+  assert.equal(done.has("1"), true);
+  assert.equal(done.has("2"), true);
+  assert.equal(done.has("3"), true);
+  assert.equal(done.has("4"), true);
+  assert.equal(done.has("5"), false);
+  assert.equal(done.has("6"), true);
+  assert.equal(receipt.incompleteReason, "model-output");
 });

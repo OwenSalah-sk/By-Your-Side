@@ -20,23 +20,26 @@ const originals = [
 ];
 const firstAnswers = ["这个域名用于在文档示例中使用，无需许可。这不是服务；请避免用于测试和监控目的。", "这个范围用于示例文献记录，无需许可。这不是服务，建议不要用于测试和监控。"];
 const multilingual = '<article>' + originals.map(text => '<p>' + text + '</p>').join('') + '</article>';
+const letterless = '<article><p id="first">Hello world.</p><p id="dash">None.</p></article>';
 let continuing = false;
 let russianCalls = 0;
+let dashCalls = 0;
 let remaining: number | undefined;
 const continuedSources: string[] = [];
 function textFor(source: string): string {
+  if (source.trim() === "None.") { dashCalls++; return "—"; }
   const index = originals.indexOf(source);
   if (index < 0) return `中文译文：${source}`;
   if (continuing) continuedSources.push(source);
   if (index === 4 && ++russianCalls > 1 || continuing && (index === 3 || index === 5)) return originals[2]!;
   return firstAnswers[index] ?? source;
 }
-const server = createServer((req, res) => res.writeHead(200, { "content-type": "text/html;charset=utf-8" }).end(req.url === "/multilingual" ? multilingual : page));
+const server = createServer((req, res) => res.writeHead(200, { "content-type": "text/html;charset=utf-8" }).end(req.url === "/multilingual" ? multilingual : req.url === "/letterless" ? letterless : page));
 await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 const url = `http://127.0.0.1:${siteAddress(server).port}/article`;
 const scope = (quotes: string[], source = url) => ({ url: source, quotes });
 const paragraphs = ["north station opened in April", "the second instrument on Friday"];
-const attempt = (match: string, args: { scope?: ReturnType<typeof scope> }) => ({
+const attempt = (match: string, args: { scope?: ReturnType<typeof scope>; mode?: "bilingual" | "translated" }) => ({
   match, pageTranslationTargetsMatch: true, pageTranslationDestination: args.scope ? "scoped" as const : "whole" as const,
   steps: [{ tool: { name: "page_translation", args: { action: "translate", ...args } } }, { text: match + "已处理。" }],
 });
@@ -56,6 +59,7 @@ const model = await startScriptedModel([
   attempt("继续翻译多语网页剩余段落", {}),
   attempt("核对将要更正的原文", { scope: scope(["The morning observation was provisional."]) }),
   attempt("处理中途停止的段落", { scope: scope(["The evening reading has just arrived."]) }),
+  attempt("只保留译文翻译无字母译文段落", { mode: "translated" }),
   { match: "还原网页原文", steps: [{ tool: { name: "page_translation", args: { action: "restore" } } }, { text: "还原网页原文已处理。" }] },
 ], { delayMs: 100, textFor }, async payload => {
   const lastTool = payload.messages?.filter(m => m.role === "tool").at(-1);
@@ -141,6 +145,17 @@ try {
   check("继续后只补齐原先漏译的两段，剩余零段", Number(remaining) === 0 && JSON.stringify(completed) === JSON.stringify(expected.map(t => t ?? originals[2])) && new Set(continuedSources).size === 2 && continuedSources.every(t => t === originals[3] || t === originals[5]), { remaining: remaining ?? null, completed, continuedSources });
   await send("还原网页原文");
   await until(async () => await rp.evaluate(work, "document.querySelector('article').outerHTML") === multilingual, 15000, "还原多语原文");
+
+  await rp.cdp.send("Page.navigate", { url: new URL("/letterless", url).href }, work);
+  await until(async () => await rp.evaluate(work, "document.querySelectorAll('article p').length === 2"), 15000, "纯译文练习页就绪");
+  await send("只保留译文翻译无字母译文段落");
+  const settled = await until(async () => await rp.evaluate(panel, `${ready} && [...document.querySelectorAll("#messages .msg.assistant")].some(n => n.innerText.includes("只保留译文翻译无字母译文段落已处理。"))`), 10000, "纯译文模式无字母译文不进入死循环").then(() => true, () => false);
+  const dashText = await rp.evaluate(work, "document.querySelector('#dash')?.textContent ?? null");
+  check("纯译文模式译出无字母符号时正常结束并保留译文", settled && dashText === "—" && dashCalls === 1, { settled, dashText, dashCalls });
+  if (settled) {
+    await send("还原网页原文");
+    await until(async () => await rp.evaluate(work, "document.querySelector('article').outerHTML") === letterless, 15000, "还原无字母译文原文");
+  }
 } catch (error) { check("流程完成", false, String(error)); } finally {
   release();
   await writeFile(join(out, "result.json"), JSON.stringify({ checks, passed: checks.length > 0 && checks.every(c => c.pass) }, null, 2));
