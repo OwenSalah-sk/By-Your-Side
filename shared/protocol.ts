@@ -727,6 +727,7 @@ export interface ToolContract {
       fullPage?: boolean;
       clip?: { x: number; y: number; width: number; height: number; scale?: number };
       scale?: "css" | "raw";
+      keepMarks?: boolean;
     };
     data: {
       imageBase64: string;

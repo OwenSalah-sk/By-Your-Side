@@ -21,7 +21,7 @@ import { overlayHostSelector } from "../shared/overlay.js";
 
   const MAX_ROOTS = 12;
   const BIG_ROOT = 1500;
-  const SHOWING_ATTRS = ["hidden", "style", "class", "open", "aria-hidden", "aria-expanded", "aria-modal"];
+  const SHOWING_ATTRS = ["hidden", "style", "class", "open", "aria-hidden", "aria-expanded", "aria-modal", "aria-valuenow", "aria-valuetext"];
   const NOISE_WINDOW_MS = 3000;
 
   const textTarget = (record: MutationRecord): Element | null => {
@@ -178,6 +178,15 @@ import { overlayHostSelector } from "../shared/overlay.js";
       const text = (el.textContent ?? "").trim();
 
       return text.length > 60 ? `${text.slice(0, 60)}…` : text;
+    }
+
+    const slider = el.hasAttribute("aria-valuenow") || el.hasAttribute("aria-valuetext")
+      ? el
+      : el.closest('[role="slider"],[role="spinbutton"],[role="progressbar"]');
+    const ariaVal = slider?.getAttribute("aria-valuenow") ?? slider?.getAttribute("aria-valuetext");
+
+    if (ariaVal !== null && ariaVal !== undefined) {
+      return ariaVal.length > 60 ? `${ariaVal.slice(0, 60)}…` : ariaVal;
     }
 
     return undefined;

@@ -1,6 +1,6 @@
 import type { DispatchGuard } from "./page-call.js";
 import { LEAD_SESSION_ID, type ToolContract } from "../../../../shared/protocol.js";
-import { OVERLAY_ATTR } from "../../shared/overlay.js";
+import { OVERLAY_ATTR, OVERLAY_KIND_MARKS } from "../../shared/overlay.js";
 import { holdAttach, releaseAttachHold, sendCommand } from "../debugger.js";
 import { resolveWorkingTab } from "../state.js";
 import { oneLine } from "../util.js";
@@ -28,7 +28,7 @@ interface ScreenshotResult {
   coordinates?: ToolContract["screenshot"]["data"]["coordinates"];
 }
 
-async function curtain(tabId: number, hidden: boolean, beforeDispatch?: DispatchGuard, onDispatch?: () => void): Promise<void> {
+async function curtain(tabId: number, hidden: boolean, beforeDispatch?: DispatchGuard, onDispatch?: () => void, keepMarks = false): Promise<void> {
   if (hidden) {
     await beforeDispatch?.();
     beforeDispatch?.checkNow?.();
@@ -38,7 +38,7 @@ async function curtain(tabId: number, hidden: boolean, beforeDispatch?: Dispatch
     const run = chrome.scripting.executeScript({
       target: { tabId },
       world: "ISOLATED",
-      func: async (attr: string, mark: string, hide: boolean) => {
+      func: async (attr: string, mark: string, hide: boolean, keepKind: string | null) => {
         const nodes = document.querySelectorAll(`[${attr}]`);
         let changed = false;
 
@@ -46,6 +46,7 @@ async function curtain(tabId: number, hidden: boolean, beforeDispatch?: Dispatch
           const el = node as HTMLElement;
 
           if (hide) {
+            if (keepKind && el.getAttribute(attr) === keepKind) continue;
             if (!el.hasAttribute(mark)) {
               el.setAttribute(mark, el.style.visibility || "");
               el.style.visibility = "hidden";
@@ -64,7 +65,7 @@ async function curtain(tabId: number, hidden: boolean, beforeDispatch?: Dispatch
           ]);
         }
       },
-      args: [OVERLAY_ATTR, "data-sideagent-curtain", hidden],
+      args: [OVERLAY_ATTR, "data-sideagent-curtain", hidden, keepMarks ? OVERLAY_KIND_MARKS : null],
     });
 
     await Promise.race([
@@ -350,6 +351,7 @@ export async function screenshot(
     fullPage?: boolean;
     clip?: { x: number; y: number; width: number; height: number; scale?: number };
     scale?: "css" | "raw";
+    keepMarks?: boolean;
   } = {},
   sessionId: string = LEAD_SESSION_ID,
   beforeDispatch?: DispatchGuard,
@@ -437,7 +439,7 @@ export async function screenshot(
   holdAttach(tab.id);
 
   try {
-    await curtain(tab.id, true, beforeDispatch, () => { curtainDispatched = true; });
+    await curtain(tab.id, true, beforeDispatch, () => { curtainDispatched = true; }, params.keepMarks === true);
 
     try {
       const captured = await sendCommand<{ data?: string }>(tab.id, "Page.captureScreenshot", cdpParams, undefined, 10_000);

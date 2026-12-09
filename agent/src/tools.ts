@@ -1453,7 +1453,7 @@ export function createBrowserTools(rpc: ToolRpc, sessionId?: string, takeTab?: (
       label: "Screenshot",
       description:
         "Capture a real screenshot of the working tab. clip uses DOCUMENT CSS coordinates; click point uses VIEWPORT CSS coordinates. Convert image pixels using coordinates: point = imagePixel / pixelsPerCssPixel + origin - scroll. Reobserve if document, viewport or scrolling changed; never click from an image with unknown coordinates. fullPage captures the document; scale:css outputs CSS pixels and scale:raw device pixels. A visible-tab fallback is honestly labeled raw, never a fabricated image. Prefer snapshot when it provides the needed information." +
-        (files ? " Screenshots are for your own eyes by default: the user does not see them. Set forUser:true only when the user wants the picture itself (e.g. asks you to take or send a screenshot of the page): the image is then shown in your answer in the side panel, where the user can enlarge and download it; just refer to it, do not paste or describe the image data." : ""),
+        (files ? " Screenshots are for your own eyes by default (hiding all extension overlays so you verify the clean page): the user does not see them. Set forUser:true only when the user wants the picture itself (e.g. asks you to take or send a screenshot of the page): the image is then shown in your answer in the side panel (preserving explicit mark annotations while hiding transient cursor highlights), where the user can enlarge and download it; just refer to it, do not paste or describe the image data." : ""),
       parameters: Type.Object({
         ...(files ? { forUser: Type.Optional(Type.Boolean({ description: "true = also show this screenshot to the user as an image in the side panel (only when the user asked for the screenshot/picture)" })) } : {}),
         fullPage: Type.Optional(Type.Boolean()),
@@ -1474,6 +1474,7 @@ export function createBrowserTools(rpc: ToolRpc, sessionId?: string, takeTab?: (
           ...rest,
           ...(clip ? { clip: { x: clip.x, y: clip.y, width: clip.width, height: clip.height } } : {}),
           ...((scale ?? nestedScale) ? { scale: scale ?? nestedScale } : {}),
+          ...(forUser === true ? { keepMarks: true } : {}),
         };
         const data = (await call("screenshot", params)) as ToolContract["screenshot"]["data"];
 

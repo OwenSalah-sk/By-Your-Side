@@ -153,18 +153,27 @@ function readInPage(kind: "ref" | "css", ref: number | null, selector: string | 
       return text;
     };
 
+    const readValueProperty = (display: boolean): string | undefined => {
+      if (hasValue) {
+        if (!display) return maskValue(String(el.value ?? ''));
+        const select = tagName === 'select' ? el as unknown as HTMLSelectElement : null;
+        const option = tagName === 'option' ? el as unknown as HTMLOptionElement : null;
+        const shown = option ? option.textContent : select ? (select.selectedOptions?.[0]?.textContent ?? select.options?.[select.selectedIndex]?.textContent ?? select.value) : el.value;
+        return maskValue(String(shown ?? ''));
+      }
+      if (element.nodeType === 3) return undefined;
+      const ariaVal = display
+        ? (el.getAttribute?.('aria-valuetext') ?? el.getAttribute?.('aria-valuenow'))
+        : (el.getAttribute?.('aria-valuenow') ?? el.getAttribute?.('aria-valuetext'));
+      return ariaVal === null || ariaVal === undefined ? undefined : maskValue(ariaVal);
+    };
+
     for (const property of properties) {
       let value: ElementValue | undefined;
 
       if (property === 'textContent') value = textContent;
       else if (property === 'visibleText') value = renderedText();
-      else if (property === 'value' && hasValue) value = maskValue(String(el.value ?? ''));
-      else if (property === 'displayValue' && hasValue) {
-        const select = tagName === 'select' ? el as unknown as HTMLSelectElement : null;
-        const option = tagName === 'option' ? el as unknown as HTMLOptionElement : null;
-        const shown = option ? option.textContent : select ? (select.selectedOptions?.[0]?.textContent ?? select.options?.[select.selectedIndex]?.textContent ?? select.value) : el.value;
-        value = maskValue(String(shown ?? ''));
-      }
+      else if (property === 'value' || property === 'displayValue') value = readValueProperty(property === 'displayValue');
       else if (property === 'visible' && element.nodeType !== 3) {
         const style = getComputedStyle(element);
         value = element.getClientRects().length > 0 && style.visibility !== 'hidden' && style.visibility !== 'collapse' && style.display !== 'none';
