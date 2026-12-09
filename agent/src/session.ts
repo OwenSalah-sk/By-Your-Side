@@ -888,7 +888,7 @@ if(required.includes(key))candidates.set(key,attachment);
           if (!model || !memoryHost || !side) throw new Error("记忆判断模型不可用");
 
           return sideJudgment(side, model, {
-            purpose: "memory", systemPrompt, content: input, signal, maxTokens: 1600, timeoutMs: 45_000,
+            purpose: "memory", systemPrompt, content: input, signal, maxTokens: 3200, timeoutMs: 45_000,
             sessionId: memoryHost.sessionId, headers: opencodeSessionHeaders(model, memoryHost.sessionId),
             parse: text => JSON.stringify(parseJsonReply(text, isJsonObject)),
           }).catch((error: Error) => { throw new Error(`记忆判断失败（${error.message}），尚未修改记忆`, { cause: error }); });
