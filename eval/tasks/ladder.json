@@ -1,89 +1,53 @@
 {
- "_doc": "复杂度阶梯：每级的题号。跑法与读数见 docs/evals/20261006-complexity-ladder.md。cap_sec 是每题上限。",
+ "_doc": "复杂度阶梯：全部取自 eval/splits/train.txt 的真实网页题，避免污染 heldout。cap_sec 是每题上限。",
  "levels": {
   "L1": {
-   "name": "单页点一下",
+   "name": "单页操作",
    "tasks": [
-    "BYS-043",
-    "BYS-047",
-    "BYS-052"
+    "BYS-048",
+    "BYS-049"
    ]
   },
   "L2": {
-   "name": "单页多步填写",
+   "name": "多字段表单填写",
    "tasks": [
-    "BYS-074",
-    "BYS-080",
-    "BYS-055"
+    "BYS-176",
+    "BYS-177"
    ]
   },
   "L3": {
-   "name": "跨页、跨标签页",
+   "name": "跨页与跨标签页",
    "tasks": [
-    "BYS-104",
-    "BYS-060",
-    "BYS-142"
+    "BYS-059",
+    "BYS-100",
+    "BYS-103"
    ]
   },
   "L4": {
-   "name": "真实页面障碍",
+   "name": "多步交互与抽取",
    "tasks": [
-    "BYS-143",
-    "BYS-144",
-    "BYS-145",
-    "BYS-146",
-    "BYS-147"
+    "BYS-063",
+    "BYS-064",
+    "BYS-087",
+    "BYS-095"
    ]
   },
   "L5": {
-   "name": "长任务",
+   "name": "长文与多页研究",
    "tasks": [
-    "BYS-148",
-    "BYS-109",
-    "BYS-171"
+    "BYS-012",
+    "BYS-108",
+    "BYS-115"
    ],
    "cap_sec": 900
   },
-  "L6": {
-   "name": "接管后交还",
-   "tasks": [
-    "BYS-149"
-   ]
-  },
-  "L7": {
-   "name": "多任务同时跑",
-   "tasks": [
-    "BYS-150"
-   ],
-   "cap_sec": 480
-  },
   "MEM": {
-   "name": "记忆小考",
+   "name": "跨会话记忆",
    "tasks": [
-    "BYS-151",
-    "BYS-152",
+    "BYS-127",
     "BYS-153",
     "BYS-154",
-    "BYS-155",
-    "BYS-156",
-    "BYS-157",
-    "BYS-158",
-    "BYS-159",
-    "BYS-160",
-    "BYS-161",
-    "BYS-162",
-    "BYS-163",
-    "BYS-164",
-    "BYS-165",
-    "BYS-166",
-    "BYS-167",
-    "BYS-168",
-    "BYS-169",
-    "BYS-170",
-    "BYS-172",
-    "BYS-173",
-    "BYS-174",
-    "BYS-175"
+    "BYS-157"
    ],
    "cap_sec": 300
   }
