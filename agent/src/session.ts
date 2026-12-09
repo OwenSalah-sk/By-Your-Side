@@ -275,11 +275,11 @@ export class BrowserAgentSession {
     });
   }
 
-  async learnWebDemonstration(demonstration: WebDemonstration) {
+  async learnWebDemonstration(demonstration: WebDemonstration, options?: { preserveSteps: true }) {
     const host = this.sideHost(), model = this.modelRuntime?.fastModel?.() ?? this.session?.model;
     if (!host || !model) throw new Error("请先连接模型，再学习网页操作。");
 
-    return learnDemonstration(host, model, demonstration);
+    return learnDemonstration(host, model, demonstration, options);
   }
 
   async judgeReadingKind(selection: string): Promise<ReadingKind> {

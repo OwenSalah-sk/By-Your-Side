@@ -119,6 +119,7 @@ export function openDemonstration(sheet: HTMLElement, header: HTMLElement, saved
         if (update.type === "error") { reset(); closePort(); status.textContent = update.message; return; }
         if (update.type !== "replacement") return;
         closePort();
+        status.textContent = "正在核对新控件…";
         requestDemonstration({ action: "retarget", draftId, index, step: update.step }, reply => {
           if (!active) return;
           reset();

@@ -135,7 +135,7 @@ export class ConversationManager {
   private readonly taskRecordLock = new InProcessLock();
   private readonly inputDispatcher: TaskDispatcher;
   private readonly taskMutations = new Map<string,number>();
-  private readonly skillDrafts = new Map<string, { id: string; plan: DemonstrationPlan; tabId: number; verified: boolean; original?: { id: string; source: string } }>();
+  private readonly skillDrafts = new Map<string, { id: string; plan: DemonstrationPlan; tabId: number; verified: boolean; checkingRepair?: true; original?: { id: string; source: string } }>();
   private readonly skillRuns = new Set<number>();
 
   private async rememberTask(request: TaskActionRequest, snapshot: TaskProgressSnapshot): Promise<void> {
@@ -2556,13 +2556,24 @@ return true;}
       }
       const draft = this.skillDrafts.get(id);
       if (!draft || draft.id !== message.draftId) throw new Error("这次示范已失效，请重新示范。");
+      if (draft.checkingRepair) throw new Error("正在核对新控件，请稍候。");
       if (message.action === "retarget") {
         if (this.skillRuns.has(draft.tabId)) throw new Error("请等这次试跑结束。");
         const old = draft.plan.steps[message.index];
         if (!old || old.action !== message.step.action || old.path !== message.step.path) throw new Error("请在这一步的原网页点选同一类控件。");
-        draft.plan.steps[message.index] = message.step;
-        draft.verified = false;
-        send({ draftId: draft.id, plan: draft.plan });
+        const steps = [...draft.plan.steps];
+        steps[message.index] = message.step;
+        const plan = { ...draft.plan, steps };
+        draft.checkingRepair = true;
+        try {
+          await entry.runtime.session.learnWebDemonstration(plan, { preserveSteps: true });
+          if (this.skillDrafts.get(id) !== draft) throw new Error("这次修正已失效，请重新点选。");
+          draft.plan = plan;
+          draft.verified = false;
+          send({ draftId: draft.id, plan });
+        } finally {
+          delete draft.checkingRepair;
+        }
 
         return;
       }

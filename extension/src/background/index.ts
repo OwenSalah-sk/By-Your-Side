@@ -252,7 +252,11 @@ function broadcastConversations() { for (const port of connectedPanels) { const 
 
 const controllers = new Map<string, ReturnType<typeof createConversationController>>();
 
-installDemonstrations(() => [...controllers.values()].some(controller => controller.running()));
+installDemonstrations(async tabId => {
+  const active = await Promise.all([...controllers.values()].map(async controller =>
+    controller.running() && await controller.worksOn(tabId) && controller.running()));
+  return active.includes(true);
+});
 
 let connectionSnapshot: [ConnState, TransportKind | undefined, string?] = ["connecting", undefined];
 
