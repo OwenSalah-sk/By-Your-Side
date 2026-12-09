@@ -55,6 +55,29 @@ const site = createServer(async (req, res) => {
       : url.pathname === "/date-tickets"
         ? `<form method="get" id="date-form"><label>创建日期<input id="date-filter" type="date" name="date" value="2026-12-01"></label><button id="date-search" type="submit">按日期筛选</button></form>
            <table id="results"><caption>工单列表</caption><tr><td>${url.searchParams.has("date") ? `日期筛选结果 ${url.searchParams.get("date") || "全部"}` : "初始日期列表"}</td></tr></table>`
+      : url.pathname === "/dependent"
+        ? `<select id="unlabelled-group" name="group_choice" size="2"><option value="eng">工程组</option><option value="ops">运维组</option></select>
+           <div id="dependent-host"></div>
+           <script>document.querySelector('#unlabelled-group').addEventListener('change', async (e) => {
+             await new Promise(r => setTimeout(r, 900));
+             document.querySelector('#dependent-host').innerHTML = '<label>二级队列<select id="dependent-queue" size="2"><option value="a">队列 A</option><option value="b">队列 B</option></select></label>';
+             document.querySelector('#dependent-queue').addEventListener('change', (ev) => {
+               let table = document.querySelector('#dependent-results');
+               if (!table) {
+                 table = document.createElement('table');
+                 table.id = 'dependent-results';
+                 table.innerHTML = '<caption>联动结果</caption><tr><td></td></tr>';
+                 document.querySelector('#dependent-host').appendChild(table);
+               }
+               table.querySelector('td').textContent = e.target.value + ':' + ev.target.value;
+             });
+           });</script>`
+      : url.pathname === "/blur-filter"
+        ? `<label>过滤词<input id="blur-keyword" type="search"></label>
+           <table id="blur-results"><caption>过滤结果</caption><tr><td>全部工单</td></tr></table>
+           <script>document.querySelector('#blur-keyword').addEventListener('change', (e) => {
+             document.querySelector('#blur-results td').textContent = '已过滤:' + e.target.value;
+           });</script>`
       : url.pathname === "/overview" ? '<table><tr><td>工单概览</td></tr></table>'
       : url.pathname === "/landing" ? `<a id="overview" href="/overview">打开概览</a>${followup ? '<table><tr><td>源页一</td></tr></table><table><tr><td>源页二</td></tr></table>' : ""}`
       : '<a id="open" href="/tickets">打开工单</a>';
@@ -80,6 +103,12 @@ const model = await startScriptedModel([{
 }, {
   match: '"label":"创建日期"',
   steps: [{ text: JSON.stringify({ name: "按日期查工单", purpose: "按创建日期筛选工单", steps: [0, 1, 2] }) }],
+}, {
+  match: '"label":"group_choice"',
+  steps: [{ text: JSON.stringify({ name: "联动筛选", purpose: "选择分组和二级队列后读取结果", steps: [0, 1, 2] }) }],
+}, {
+  match: '"label":"过滤词"',
+  steps: [{ text: JSON.stringify({ name: "失焦过滤", purpose: "输入过滤词后读取结果", steps: [0, 1] }) }],
 }, { match: NEW_TURN, steps: [{ text: NEW_ANSWER }] }, {
   match: BUSY_TURN,
   steps: [{ tool: { name: "click", args: { target: "#open" } } }, { text: "工单列表已打开。" }],
@@ -355,6 +384,42 @@ const reviewFollowup = async () => {
   check(delayed.includes("已读到结果") && (await text(panel, ".pskill-sheet pre")).includes("已更新队列 b"),
     `异步创建结果区域时等待出现后再读取（${delayed}）`);
   await rp.screenshot(panel, join(out, "delayed-created-result.png"));
+  await clickLabel("关闭");
+
+  stage = "无标签选择框与联动控件";
+  await go("/dependent");
+  await beginRecording();
+  await rp.click(work, "#unlabelled-group option:nth-child(1)");
+  await waitText(work, "#dependent-queue", "队列 A");
+  await rp.click(work, "#dependent-queue option:nth-child(2)");
+  await waitText(work, "#dependent-results td", "eng:b");
+  await pickResults("#dependent-results td");
+  await waitText(panel, ".pskill-sheet ol", "二级队列");
+  await go("/dependent");
+  await setText(".pskill-sheet .pskill-field:nth-of-type(2) input", "工程组");
+  await setText(".pskill-sheet .pskill-field:nth-of-type(3) input", "队列 B");
+  await clickLabel("试跑");
+  const dependent = await waitStatus("已读到结果", "停下了");
+  check(dependent.includes("已读到结果") && (await text(panel, ".pskill-sheet pre")).includes("eng:b"),
+    `无标签选择框与异步联动控件可录制并试跑（${dependent}）`);
+  await clickLabel("关闭");
+
+  stage = "末步文本失焦提交";
+  await go("/blur-filter");
+  await beginRecording();
+  await rp.focusForTyping(work, "#blur-keyword");
+  await rp.typeText(work, "alpha");
+  await rp.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 }, work);
+  await rp.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 }, work);
+  await waitText(work, "#blur-results td", "已过滤:alpha");
+  await pickResults("#blur-results td");
+  await waitText(panel, ".pskill-sheet ol", "过滤词");
+  await go("/blur-filter");
+  await setText(".pskill-sheet .pskill-field:nth-of-type(2) input", "beta");
+  await clickLabel("试跑");
+  const blurred = await waitStatus("已读到结果", "停下了");
+  check(blurred.includes("已读到结果") && (await text(panel, ".pskill-sheet pre")).includes("已过滤:beta"),
+    `末步文本输入会触发失焦提交并读到新结果（${blurred}）`);
   await clickLabel("关闭");
 
   assert.deepEqual(failures, [], "新一轮审核回归");
