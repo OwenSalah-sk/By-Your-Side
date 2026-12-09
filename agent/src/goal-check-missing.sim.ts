@@ -185,3 +185,29 @@ test("虚报完成后仍须纠正，即使模型引用了同一段中的反问",
   const reply = `已在社交平台 X 找到并核实了这条公告。${ambiguous}`;
   assert.equal((await checkAnswerRepair(reply, ambiguous, "correct_result")).status, "continue");
 });
+
+test("evidence 外层带成对引号时仍保留 complete_task，并透传 needsWrite", async () => {
+  const reply = "第二行第一个是「ASMR Doktor Oplas Abal-abal」，我点开它。";
+  const verdict = await checkGoal(
+    stubHost({
+      items: [{ text: "打开第二行第一个视频", done: false }],
+      goalOnPage: true,
+      pointedFound: true,
+      status: "continue",
+      repair: "complete_task",
+      needsWrite: true,
+      verificationSubject: "answer",
+      evidence: `「${reply}」`,
+      remaining: "打开视频",
+      correction: "请点击视频链接打开页面。",
+      finding: "页面仍在首页，视频尚未打开",
+    }),
+    model,
+    { ...baseInput, goal: ["打开第二行第一个视频"], lastReply: reply },
+    AbortSignal.timeout(5_000),
+  );
+  assert.equal(verdict.status, "continue");
+  assert.equal(verdict.repair, "complete_task");
+  assert.equal(verdict.needsWrite, true);
+  assert.match(GOAL_CHECK_PROMPT, /needsWrite/);
+});

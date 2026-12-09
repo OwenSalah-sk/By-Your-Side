@@ -64,6 +64,10 @@ export class GoalLedger {
     this.trail.observe(name, params, result);
   }
 
+  writeActionCount(): number {
+    return this.trail.writeActionCount();
+  }
+
   record(tool: string, text: string): void {
     if (tool.startsWith("page_") && text.includes("is unchanged since your earlier observation")) return;
     if (tool === "page_at_start") this.trail.noteStartPage(text);

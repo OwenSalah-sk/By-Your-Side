@@ -192,10 +192,28 @@ function runContext(message: Message | undefined): RunContext | null {
   return null;
 }
 
+function isGoalCheckRetryBoundary(messages: readonly Message[], start: number, nextStart: number): boolean {
+  for (let index = start + 1; index < nextStart; index += 1) {
+    const message = messages[index];
+    if (message?.role !== "user") continue;
+    const text = typeof message.content === "string"
+      ? message.content
+      : message.content.map(part => (part.type === "text" ? part.text : "")).join("");
+    return text.startsWith("[GOAL CHECK]");
+  }
+  return false;
+}
+
 function completedRunView(messages: readonly Message[], floor: number): Message[] {
-  const boundaries = messages.flatMap((message, start) => {
+  const rawBoundaries = messages.flatMap((message, start) => {
     const context = runContext(message);
     return context ? [{ start, context }] : [];
+  });
+  // WHY: 同一次请求内的 [GOAL CHECK] 重试片段不属于独立历史轮次，若计入边界会提前折叠本轮首屏观察与截图。
+  const boundaries = rawBoundaries.filter((item, index) => {
+    if (index === 0) return true;
+    const nextStart = rawBoundaries[index + 1]?.start ?? messages.length;
+    return !(item.context.runId === rawBoundaries[index - 1]!.context.runId && isGoalCheckRetryBoundary(messages, item.start, nextStart));
   });
   const current = [...boundaries].reverse().find(item => item.start <= floor);
   if (!current) return [...messages];

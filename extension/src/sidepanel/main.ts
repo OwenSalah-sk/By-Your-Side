@@ -3212,6 +3212,27 @@ function hasUserAfter(node: Element | null): boolean {
   return false;
 }
 
+function renderOpenGoalNotice(ev: Extract<AgentUiEvent, { kind: "goal_check" }>): void {
+  const noteText = checkNoteForUser(ev.finding, ev.remaining);
+  if (!ev.canContinue || isReplayingHistory()) {
+    addMsg("msg notice", noteText);
+    return;
+  }
+  const noticeEl = addMsg("msg notice has-action", "");
+  const label = document.createElement("span");
+  label.textContent = noteText;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "notice-continue-btn";
+  btn.textContent = "继续执行";
+  btn.addEventListener("click", () => {
+    btn.disabled = true;
+    const prompt = ev.remaining ? `继续：${ev.remaining}` : "继续完成刚才未执行的操作";
+    if (!sendInput(prompt)) btn.disabled = false;
+  });
+  noticeEl.append(label, btn);
+}
+
 function beginGoalRedo(checked: RunHost | null): void {
   const answerEl = checked?.answer?.el ?? latestAnswerEl();
 
@@ -3222,8 +3243,10 @@ function beginGoalRedo(checked: RunHost | null): void {
     return;
   }
 
+  const preservedStart = checked?.start || runStartAt;
   closeBlocks();
   finishRun();
+  if (preservedStart) runStartAt = preservedStart;
   const anchor = document.createElement("div");
   anchor.className = "redo-anchor";
   anchor.hidden = true;
@@ -4215,7 +4238,7 @@ function handleAgentEvent(ev: AgentUiEvent, sessionId?: string, runId?: string |
 
         if (checked.answer && checked !== currentRun && checked.root.classList.contains("done")) paintAnsweredTitle(checked);
       }
-      if (ev.status === "open" && !resumeCardShown()) addMsg("msg notice", checkNoteForUser(ev.finding, ev.remaining));
+      if (ev.status === "open" && !resumeCardShown()) renderOpenGoalNotice(ev);
 
       if (ev.status === "continue" && !ev.held) beginGoalRedo(checked);
       break;
@@ -5636,6 +5659,8 @@ function sendInput(quick?: string, quickPage?: PageContext): boolean {
   const pendingAtts = quick ? [] : attachments.getAttachments();
 
   if (!text && pendingAtts.length === 0) return false;
+
+  for (const oldBtn of messagesEl.querySelectorAll(".notice-continue-btn")) oldBtn.remove();
 
   if (!panelActivity.running&&!held) runStartAt = Date.now();
 

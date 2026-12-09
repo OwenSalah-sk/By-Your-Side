@@ -34,7 +34,11 @@ export function productSystemPrompt(systemPrompt: string, active: ReadonlySet<st
 }
 
 export class ProductContext {
-  constructor(private readonly refreshTools:()=>void = ()=>{}, private readonly pageUrl:()=>string|null = ()=>null) {}
+  constructor(
+    private readonly refreshTools: () => void = () => {},
+    private readonly pageUrl: () => string | null = () => null,
+    private readonly readOnlyRepair: () => boolean = () => false,
+  ) {}
   siteNotes?: (url: string | null) => Promise<string | null>;
   miniApps?: () => Promise<boolean>;
   onProjection?: (data: {capabilityVersion:string;tools:string[];historyTurns:number;reportSource:string|null})=>void;
@@ -49,7 +53,8 @@ export class ProductContext {
         const current = this.snapshot();
 
         if (!current?.runId) return;
-        const nextStep=nextStepIgnoringPlaceholder(current);
+        const baseNextStep = nextStepIgnoringPlaceholder(current);
+        const nextStep = this.readOnlyRepair() ? { ...baseNextStep, allowWrites: false } : baseNextStep;
         const goalPlan=current.goalPlan?.coverage==='verified'?current.goalPlan:undefined;
 
         const content = `应用状态快照，不是新用户消息，无需回应这段数据；之前的同类段落只是历史，现状以最后一段为准；不要向用户回显 nextStep、ask_user、结果 id 等内部字段，用自然语言说明具体尚缺的用户目标：${JSON.stringify({runId:current.runId,resultState:current.resultState,goalPlan,executionState:current.executionState,results:withoutReasons(current.results),nextStep,latestDelivery:current.conversationContext?.latestDelivery?.kind})}。下一步由宿主计算：${nextStepInstruction(nextStep)} results/executionState 只记录动作，不能用切标签或点击成功代替用户要求。已有完整来源时不要换 DOM/网络工具重新提取。你最后写出的回复就是给用户的回答，不重复交付。状态不代表已经向用户交付；报告义务与resultState无关。仍有做不到或没确认的部分就如实说明，不为凑完成盲试；这时用 send_user_message(kind=finding, outcome=partial) 交付，并在 unfinished 里按用户原话列出没做成的事，不列内部步骤。未知动作不重放，也不能靠目标核验解除未知写入锁；取消、暂停和接管优先。`;

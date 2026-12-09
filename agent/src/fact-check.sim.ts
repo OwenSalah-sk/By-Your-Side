@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
-import { checkFacts } from "./fact-check.js";
+import { canFactCheckModel, checkFacts } from "./fact-check.js";
 import type { SideCallHost } from "./side-judgment.js";
 
 const MODEL = {
@@ -61,4 +61,11 @@ test("checkFacts uses low reasoning effort and preserves grounded contradiction 
   assert.match(seenSystem, /binding limits|eligibility|material exceptions/i);
   assert.equal(flags.length, 1);
   assert.equal(flags[0]!.quote, "限时价 ¥899");
+});
+
+test("canFactCheckModel rejects text-only model before snapshot when run has images", () => {
+  const img = [{ image: { type: "image" as const, mimeType: "image/png", data: "aW1hZ2U=" }, source: "screenshot" }];
+  assert.equal(canFactCheckModel(MODEL, img), false);
+  assert.equal(canFactCheckModel(MODEL, []), true);
+  assert.equal(canFactCheckModel({ ...MODEL, input: ["text", "image"] } as unknown as Model<Api>, img), true);
 });

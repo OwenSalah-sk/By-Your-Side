@@ -1,5 +1,3 @@
-import { Type } from "typebox";
-import type { Message, Tool } from "@earendil-works/pi-ai";
 import { createHash } from "node:crypto";
 import { HELD_BY_OTHER_TASK_ERROR } from "../../shared/control.js";
 import type { TaskProgressSnapshot } from "../../shared/voice.js";
@@ -16,12 +14,12 @@ type RunContext = {
   progress?: number;
   stoppedForNoProgress?: boolean;
 };
-type Continuation = { prompt: string } | { settle: Exclude<GoalVerdict["status"], "continue">; overBudget?: true };
+type Continuation = { prompt: string } | { settle: Exclude<GoalVerdict["status"], "continue">; overBudget?: true; needsWrite?: true };
 
 const REPAIR_READS = new Set(["snapshot", "read_element", "read_elements", "read_attachment", "answer_ui_guide", "send_user_message"]);
-const REPAIR_COMMANDS = new Map<string, { field: string; values: string[]; argument: string; description: string }>([
-  ["tabs", { field: "action", values: ["list", "active"], argument: "url", description: "List open tabs (url optionally filters by host) or read the active tab." }],
-  ["artifacts", { field: "command", values: ["get"], argument: "filename", description: "Read the named file from this conversation." }],
+const REPAIR_COMMANDS = new Map<string, { field: string; values: string[] }>([
+  ["tabs", { field: "action", values: ["list", "active"] }],
+  ["artifacts", { field: "command", values: ["get"] }],
 ]);
 
 export function allowsGoalRepairTool(name: string, params: Record<string, unknown>): boolean {
@@ -29,23 +27,6 @@ export function allowsGoalRepairTool(name: string, params: Record<string, unknow
   if (!command) return REPAIR_READS.has(name);
   const value = params[command.field];
   return typeof value === "string" && command.values.includes(value);
-}
-
-export function goalRepairMessages(messages: Message[], active: readonly string[]): Message[] {
-  const offered = (tool: { name: string }) => active.includes(tool.name) && (REPAIR_READS.has(tool.name) || REPAIR_COMMANDS.has(tool.name));
-  const readDeclaration = (tool: Tool): Tool => {
-    const command = REPAIR_COMMANDS.get(tool.name);
-    if (!command) return tool;
-    const argument = command.argument === "url" ? Type.Optional(Type.String()) : Type.String();
-    const parameters = Type.Object({ [command.field]: Type.String({ enum: command.values }), [command.argument]: argument });
-    return { ...tool, description: command.description, parameters };
-  };
-
-  return messages.map(message => message.role !== "system" ? message : {
-    ...message,
-    ...(message.toolsAdded && { toolsAdded: message.toolsAdded.filter(offered).map(readDeclaration) }),
-    ...(message.toolsRemoved && { toolsRemoved: message.toolsRemoved.filter(offered) }),
-  });
 }
 
 export class ContinuePolicy {
@@ -88,6 +69,8 @@ export class ContinuePolicy {
     if (verdict.status !== "continue") return { settle: verdict.status };
     if (ctx.failed.some(item => item.reason.startsWith(HELD_BY_OTHER_TASK_ERROR))) return { settle: "open" };
     if (ctx.stoppedForNoProgress) return { settle: "open" };
+    // WHY: 核对触发的续做被安全边界锁定为只读，无法执行点击、跳转或写文件；能力不可行时立刻停机交由用户显式授权继续，避免只读活锁。
+    if (verdict.needsWrite) return { settle: "open", needsWrite: true };
     const progress = ctx.progress ?? 0;
     if (progress > this.lastProgress) { this.attempts = 0; this.startedAt = null; }
     this.lastProgress = progress;

@@ -53,6 +53,7 @@ export class PageTrail {
   private createdTabs = new Set<number>();
   private closedTabs = new Set<number>();
   private actions: Array<{ tool: string } & Visit> = [];
+  private writeCount = 0;
   private typed: string[] = [];
   private searched: string[] = [];
   private startText = "";
@@ -63,6 +64,7 @@ export class PageTrail {
     this.createdTabs.clear();
     this.closedTabs.clear();
     this.actions = [];
+    this.writeCount = 0;
     this.typed = [];
     this.searched = [];
     this.startText = "";
@@ -87,6 +89,11 @@ export class PageTrail {
 
     if (PAGE_WRITES.has(name) || (name === "js" && typeof params.code === "string" && JS_WRITES.test(params.code))) {
       this.actions.push({ tool: name, ...before });
+      this.writeCount += 1;
+    }
+
+    if (name === "navigate" || name === "open_tab" || name === "close_tab") {
+      this.writeCount += 1;
     }
 
     this.typed.push(...typedValuesOf(name, params));
@@ -115,6 +122,10 @@ export class PageTrail {
         else this.urls.set(tab, { url: null, byAssistant: before.byAssistant });
       }
     }
+  }
+
+  writeActionCount(): number {
+    return this.writeCount;
   }
 
   facts(goal: readonly string[], goalPage: { url: string } | null): GoalFacts {

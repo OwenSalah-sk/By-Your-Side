@@ -52,6 +52,11 @@ export class NoProgressPolicy {
 
   reset():void {this.seen.clear();this.streak=[];this.weight=0;this.steps.clear();this.stopped=false;this.evidenceVersion=0;}
 
+  seedObserved(text:string):void {
+    if (!text) return;
+    this.remember(resultSegments(text));
+  }
+
   noteProgramStep(step:{parentId:string;name:string;phase:string;error?:string}):void {
     if(step.phase!=='end')return;
     const entry=this.steps.get(step.parentId)??{effect:false,waited:false};
@@ -93,7 +98,8 @@ export class NoProgressPolicy {
           if(!this.seen.has(key))newImage=true;
           this.remember([key]);
         }
-        const novel=newImage||fresh>0&&fresh>=segments.size*NOVELTY_MIN_SHARE;
+        const wrapperOnly=segments.size<=2||text.startsWith('<page-content')&&fresh<=2;
+        const novel=newImage||(!wrapperOnly&&fresh>0&&fresh>=segments.size*NOVELTY_MIN_SHARE);
         if(novel&&!event.isError&&!GOAL_CHECK_BOOKKEEPING_TOOLS.has(event.toolName))this.evidenceVersion++;
         const effect=!event.isError&&(isEffectStep(event.toolName)||event.toolName==='send_user_message'||fileChange||programSaved||step.effect);
 

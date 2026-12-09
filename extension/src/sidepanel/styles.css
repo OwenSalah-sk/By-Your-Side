@@ -3069,6 +3069,11 @@ details.run-steps.done > summary > .run-meta { display: none; }
 .ai-task-footer .resume-action:hover { background: var(--content-subtle); }
 
 .msg.notice { color: var(--text-tertiary); font-size: var(--fs-meta); }
+.msg.notice.has-action { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-2); }
+.notice-continue-btn { border: 0; border-radius: var(--r-pill); background: var(--text-primary); color: var(--content-bg); font: inherit; font-size: var(--fs-ui); font-weight: 500; padding: var(--s-1) var(--s-3); cursor: pointer; }
+.notice-continue-btn:hover:not(:disabled) { background: var(--text-secondary); }
+.notice-continue-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.notice-continue-btn:disabled { opacity: .6; cursor: default; }
 
 .run-act-icon { display: inline-grid; place-items: center; flex: none; width: 17px; height: 17px; color: var(--text-secondary); }
 .run-act-icon svg { width: 17px; height: 17px; stroke-width: 1.8; }

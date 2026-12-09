@@ -12,7 +12,6 @@ import { GUIDE_STOPPED_TEXT, guideResultForModel } from "./rpc.js";
 import { RunNotStarted, type AgentLoop } from "./agent-loop.js";
 import { ExtensionHost, OBSERVED_EVENTS, type HookArgs, type HookMessage } from "./extension-host.js";
 import type { ModelRequestObservation } from "./model-request-trace.js";
-import { goalRepairMessages } from "./continue-policy.js";
 import { ContextFit, RUN_CONTEXT_HEADER } from "./context-fit.js";
 import { streamThrough, type PiAgentLoopOptions } from "./pi-agent-loop.js";
 import type { PiSessionPersistence } from "./pi-session-persistence.js";
@@ -35,6 +34,7 @@ const RETRY_MARK = " (network error)";
 
 interface DurableLoopOptions extends PiAgentLoopOptions {
   repairingGoal?: () => boolean;
+  inRunContinuation?: () => boolean;
   openStorage?: (conversationId: string) => Promise<Storage>;
 }
 
@@ -389,7 +389,8 @@ export class DurableAgentLoop implements AgentLoop {
   private async beforeRequest(messages: readonly Message[]): Promise<{ messages: readonly Message[] } | undefined> {
     const history = messages.map(message => message.role === "toolResult" ? guideResultForModel(message) : message);
     const next = this.hooks.has("context") ? [...await this.hooks.context(history as readonly HookMessage[])] as Message[] : history;
-    return { messages: systemFirst(this.options.repairingGoal?.() ? goalRepairMessages(next, this.active) : next) };
+    // WHY: 核对续做期间维持原 tools 清单以保住前缀缓存，执行权限由 assertGoalRepairTool 硬拦截、尾部状态投影声明 allowWrites: false。
+    return { messages: systemFirst(next) };
   }
 
   private async configure(): Promise<void> {
@@ -431,7 +432,7 @@ export class DurableAgentLoop implements AgentLoop {
     if (!conversation) return;
     const stopped = () => version !== this.abortVersion;
     if (this.hooks.has("input")) await this.hooks.input(text);
-    if (this.hooks.has("before_agent_start")) {
+    if (this.hooks.has("before_agent_start") && !(this.options.inRunContinuation?.() ?? this.options.repairingGoal?.())) {
       const started = await this.hooks.beforeAgentStart(text, this.base);
       if (stopped()) throw new RunNotStarted();
       this.systemPrompt = started.systemPrompt;

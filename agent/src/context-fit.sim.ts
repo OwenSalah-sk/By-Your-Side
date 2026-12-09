@@ -80,3 +80,18 @@ test('同一任务连续多轮已有结论时也按已结束轮次收拢，当�
   assert.ok(!JSON.stringify(view[2]).includes('页面内容'));
   assert.deepEqual(view.slice(5), messages.slice(5));
 });
+
+test('同轮内的 [GOAL CHECK] 续做片段不会把首轮观察和截图当作旧轮裁掉', () => {
+  const initial = run(1);
+  const checkRetry = (n: number): Message[] => [
+    { role: 'user', timestamp: 100 + n * 10, content: `${RUN_CONTEXT_HEADER}\n\nToday is 2026-12-10.\n${JSON.stringify({ task: { runId: 'run-1', goal: '原始目标1' }, page: { url: 'https://site1.example/article' } })}` },
+    { role: 'user', timestamp: 100 + n * 10 + 1, content: '[GOAL CHECK] Review your last result against the user\'s request.' },
+    answer(`复核第 ${n} 次：还没打开`, 100 + n * 10 + 2),
+  ];
+  const messages = [...initial, ...checkRetry(1), ...checkRetry(2), ...checkRetry(3)];
+  const floor = messages.length - 3;
+  const view = new ContextFit().fit(messages, model, floor);
+  const snap = view.find(m => m.role === 'toolResult' && m.toolCallId === 'read-1')!;
+  assert.ok(JSON.stringify(snap).includes(image.data), '同轮核对重试不应裁掉首轮截图');
+  assert.ok(JSON.stringify(snap).includes('页面内容'), '同轮核对重试不应裁掉首轮观察');
+});

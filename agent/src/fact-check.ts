@@ -61,13 +61,17 @@ function isReply(value: unknown): value is { problems: FactCheckFlag[] } {
   return Array.isArray(value.problems) && value.problems.every(isFlag);
 }
 
+export function canFactCheckModel(model: Pick<Model<Api>, "input">, images?: readonly FactImageEvidence[]): boolean {
+  return !images?.length || model.input.includes("image");
+}
+
 export function worthChecking(input: Pick<FactCheckInput, "answer" | "seen" | "images">): boolean {
   return input.answer.trim().length >= 8 && (input.seen.trim().length > 0 || !!input.images?.length);
 }
 
 export async function checkFacts(host: SideCallHost, model: Model<Api>, input: FactCheckInput, signal: AbortSignal, headers?: Record<string, string>): Promise<FactCheckFlag[]> {
   const images = input.images ?? [];
-  if (images.length && !model.input.includes("image")) throw new Error("事实核对模型无法读取本轮图片，未改写回答。");
+  if (!canFactCheckModel(model, images)) throw new Error("事实核对模型无法读取本轮图片，未改写回答。");
   if (images.length > 24 || images.reduce((bytes, item) => bytes + item.image.data.length, 0) > 32 * 1024 * 1024) throw new Error("本轮图片超出单次事实核对容量，未截断图片或改写回答。");
   const content: string | (TextContent | ImageContent)[] = images.length
     ? [{ type: "text", text: prompt(input) }, ...images.flatMap((item, index): (TextContent | ImageContent)[] => [

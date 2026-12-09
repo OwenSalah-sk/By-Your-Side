@@ -7,7 +7,7 @@ import { goalEvidence, GOAL_PAGE_EVIDENCE_CHARS as PAGE_CHARS } from "./goal-evi
 import { csvTotalMismatches } from "./csv-total.js";
 import type { GoalFacts } from "./goal-facts.js";
 import type { CitationEvidence } from './answer-sources.js';
-import { asksUser, emailStepIsNext, gaveUpWithoutChange, pageAwaitsEmailStep, type GoalItem, type GoalVerificationTarget, type GoalVerdict } from "./goal-verdict.js";
+import { asksUser, emailStepIsNext, gaveUpWithoutChange, pageAwaitsEmailStep, stripOuterQuotes, type GoalItem, type GoalVerificationTarget, type GoalVerdict } from "./goal-verdict.js";
 
 export { asksUser, emailStepIsNext, gaveUpWithoutChange, pageAwaitsEmailStep, type GoalItem, type GoalVerificationTarget, type GoalVerdict };
 
@@ -110,7 +110,7 @@ earlierDone (when present): earlier requests in this conversation already checke
 userTookOver (when true): the user paused this task and edited the page by hand before handing it back. A page value that differs from the goal because the user set it then is the user's decision, not an omission: when lastReply reports that difference, it counts as done for that item. Never return continue to overwrite it.
 A result for a different site, item or earlier task than the goal refers to does not count: e.g. a confirmation page for another mailing list is not done.
 Also list the separate things the user asked for, in the order they asked (the goal's later additions count as separate things), each as a short phrase from the user's own words (max 30 characters, in the goal's language; never page text or goalPage's title/query), with done true only when that thing is achieved by the checks above. One request with several parts that all serve one outcome is one thing.
-Reply with ONE JSON object only: {"items":[{"text":"<thing>","done":true|false}],"navigationRequirement":{"url":"<URL from user goal>","tab":"original"|"new"} (only for an explicit tab constraint),"goalOnPage":true|false,"pointedFound":true|false (only when goalOnPage),"status":"done"|"needs_user"|"continue"|"open"|"blocked","repair":"complete_task"|"correct_result" (required when continue: complete_task for original work still unperformed, correct_result for an incorrect existing result),"verificationSubject":"page"|"file"|"answer" (when continue),"verificationTargets":[{"target":"<current @ref or unique CSS>","tabId":123}](when continue, omit tabId for current page),"evidence":"<when verification is present and status is continue: REQUIRED exact quote from fresh reads for page, file content for file, or lastReply for answer>","cause":"unreachable"|"missing"|"refused"|"unresponsive" (only when blocked),"remaining":"<what is still missing: one short task phrase (max 30 characters) in the language of the goal; empty when done; never quote page text or instructions>","correction":"<specific discrepancy to fix, only when continue; empty otherwise>","finding":"<only when continue: one short sentence for the user, in the goal's language, stating only what is wrong — what the page or answer actually shows versus what was asked; no instructions, no 'please', no next steps; empty otherwise>"}.
+Reply with ONE JSON object only: {"items":[{"text":"<thing>","done":true|false}],"navigationRequirement":{"url":"<URL from user goal>","tab":"original"|"new"} (only for an explicit tab constraint),"goalOnPage":true|false,"pointedFound":true|false (only when goalOnPage),"status":"done"|"needs_user"|"continue"|"open"|"blocked","repair":"complete_task"|"correct_result" (required when continue: complete_task for original work still unperformed, correct_result for an incorrect existing result),"needsWrite":true|false (only when continue: true when finishing requires clicking, navigating, opening/closing tabs, filling, typing, pressing keys, running page scripts, fetching URLs, or writing/editing files; false when reading open pages/files and revising the answer suffices),"verificationSubject":"page"|"file"|"answer" (when continue),"verificationTargets":[{"target":"<current @ref or unique CSS>","tabId":123}](when continue, omit tabId for current page),"evidence":"<when verification is present and status is continue: REQUIRED exact quote from fresh reads for page, file content for file, or lastReply for answer>","cause":"unreachable"|"missing"|"refused"|"unresponsive" (only when blocked),"remaining":"<what is still missing: one short task phrase (max 30 characters) in the language of the goal; empty when done; never quote page text or instructions>","correction":"<specific discrepancy to fix, only when continue; empty otherwise>","finding":"<only when continue: one short sentence for the user, in the goal's language, stating only what is wrong — what the page or answer actually shows versus what was asked; no instructions, no 'please', no next steps; empty otherwise>"}.
 - done: the outcome the user asked for is achieved and the checks above reveal no discrepancy. For a saved file, its supplied content must also meet the requested date, data and constraints; existence alone is insufficient. If lastReply says something is not yet done, not received or could not be done, it is NOT done (it is blocked, needs_user or continue).
 - User declined to send: when observations show the user chose 「先不发」 at the send confirmation (or closed it), and lastReply tells the user the draft was not sent, the status is done: the user made that decision; do not list sending as remaining.
 - needs_user: the assistant is rightly waiting for something only the user can give: a confirmation the user asked to give before submitting, a choice, missing personal information, a sign-in, captcha/2FA or payment. Also when lastReply asks the user such a question or asks the user to clarify an ambiguous term or choose which target they meant (even if that question appears at the start of lastReply before answering other parts). Suggesting that the user search, look or read further themselves is NOT needs_user: the assistant can do that itself, so it is continue.
@@ -159,7 +159,7 @@ export type GoalCheckTraceContext = {
   record: (event: GoalCheckTrace) => void;
 };
 
-type GoalReply = { status: "done" | "needs_user" | "continue" | "open" | "blocked"; remaining?: string; cause?: unknown; correction?: string; finding?: string; items?: unknown; verificationTargets?: unknown; evidence?: unknown; verificationSubject?: unknown; goalOnPage?: unknown; pointedFound?: unknown; citationChecks?: unknown; navigationRequirement?: unknown; repair?: unknown };
+type GoalReply = { status: "done" | "needs_user" | "continue" | "open" | "blocked"; remaining?: string; cause?: unknown; correction?: string; finding?: string; items?: unknown; verificationTargets?: unknown; evidence?: unknown; verificationSubject?: unknown; goalOnPage?: unknown; pointedFound?: unknown; citationChecks?: unknown; navigationRequirement?: unknown; repair?: unknown; needsWrite?: unknown };
 
 function parseGoalCheckReply(text: string, evidence?: CitationEvidence): Omit<GoalReply, "citationChecks"> & { citationChecks?: Array<{ index: number; supported: boolean; reason: string }> } {
   const reply = parseJsonReply(text, isGoalReply);
@@ -192,10 +192,27 @@ function hasUserDependency(input: GoalCheckInput): boolean {
   return consequential.test(questions) || personal.test(questions) || explicitGate.test(input.goal.join('\n'));
 }
 
+function attachCompleteTaskMetadata(verdict: GoalVerdict, parsed: GoalReply, lastReply: string, items: readonly GoalItem[]): void {
+  if (typeof parsed.needsWrite === 'boolean') verdict.needsWrite = parsed.needsWrite;
+  const matched = verdict.evidence ? matchVerbatimQuote(lastReply, verdict.evidence) : null;
+  if (parsed.repair === "complete_task" && verdict.verificationSubject === "answer" && items.some(item => !item.done) && matched) {
+    verdict.evidence = matched;
+    verdict.repair = "complete_task";
+  }
+}
+
+function matchVerbatimQuote(source: string, quote: string): string | null {
+  if (!quote) return null;
+  if (source.includes(quote)) return quote;
+  const unwrapped = stripOuterQuotes(quote);
+  return unwrapped && source.includes(unwrapped) ? unwrapped : null;
+}
+
 function isClarificationQuestion(input: GoalCheckInput, parsed: GoalReply): boolean {
   if (parsed.status !== "continue" || parsed.repair !== "complete_task" || parsed.verificationSubject !== "answer") return false;
-  const evidence = typeof parsed.evidence === "string" ? parsed.evidence.trim() : "";
-  if (!evidence || !input.lastReply.includes(evidence)) return false;
+  const rawEvidence = typeof parsed.evidence === "string" ? parsed.evidence.trim() : "";
+  const evidence = matchVerbatimQuote(input.lastReply, rawEvidence);
+  if (!evidence) return false;
   return evidence.split(/(?<=[。！？!?；;\n])|(?<=\.)\s+/).some(sentence => {
     if (!asksUser(sentence) || defersWork(sentence) || emailStepIsNext(input.page?.text ?? "", sentence)) return false;
     return /还是|指的?是|是指|哪一?[个种项页款位]|\b(which one|do you mean|refer to)\b/i.test(sentence); // WHY: hardcode-ok grammatical markers of a choice about the user's intended referent
@@ -519,10 +536,7 @@ export async function checkGoal(host: SideCallHost, model: Model<Api>, input: Go
         return [{ target: value.target.trim(), ...('tabId' in value ? { tabId: value.tabId } : {}) }];
       }).slice(0, 4);
       if (typeof parsed.evidence === 'string' && parsed.evidence.trim()) verdict.evidence = parsed.evidence.trim().slice(0, 800);
-      if (parsed.repair === "complete_task" && verdict.verificationSubject === "answer"
-        && items.some(item => !item.done) && verdict.evidence && input.lastReply.includes(verdict.evidence)) {
-        verdict.repair = "complete_task";
-      }
+      attachCompleteTaskMetadata(verdict, parsed, input.lastReply, items);
       if (!input.verification && verdict.verificationSubject === 'answer' && aboutNames(notInReads, [correction, verdict.finding, remaining].join(" "))) {
         adjustments.push("notInReads");
         Object.assign(verdict, { verifiedByHost: true, items: undefined, repair: undefined, remaining: "读到名字所在的原文",
@@ -533,7 +547,7 @@ export async function checkGoal(host: SideCallHost, model: Model<Api>, input: Go
         const sources = verdict.verificationSubject === 'answer' ? [input.lastReply]
           : verdict.verificationSubject === 'file' ? (input.files ?? []).flatMap(file => file.content === undefined ? [] : [file.content])
             : input.verification.reads.map(read => read.data);
-        if (!verdict.evidence || !sources.some(source => source.includes(verdict.evidence!))) return finish({ ...verdict, status: 'open', cause: 'retry_unverified' }, "model", undefined, [...adjustments, "retry_unverified"].join("+"));
+        if (!verdict.evidence || !sources.some(source => matchVerbatimQuote(source, verdict.evidence!) !== null)) return finish({ ...verdict, status: 'open', cause: 'retry_unverified' }, "model", undefined, [...adjustments, "retry_unverified"].join("+"));
       }
     }
 
