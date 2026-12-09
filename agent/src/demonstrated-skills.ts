@@ -62,8 +62,35 @@ async function beforeAction(runtime: LearnedOperationRuntime, tabId: number, tar
   }
 }
 
+async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function waitForResult(runtime: LearnedOperationRuntime, tabId: number, target: string): Promise<ResultReading> {
+  const deadline = Date.now() + 5_000;
+  while (true) {
+    try {
+      return await readResult(runtime, tabId, target);
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.startsWith("NOT_FOUND:") || Date.now() >= deadline) throw error;
+      await sleep(Math.min(100, Math.max(0, deadline - Date.now())), runtime.signal);
+    }
+  }
+}
+
 async function readUpdatedResult(runtime: LearnedOperationRuntime, tabId: number, target: string, before: ResultReading | null): Promise<string> {
-  const result = await readResult(runtime, tabId, target);
+  const result = await waitForResult(runtime, tabId, target);
   const documentChanged = !!before?.documentId && !!result.documentId && before.documentId !== result.documentId;
   if (!before || documentChanged || before.text.trim() !== result.text.trim()) return result.text;
 
@@ -118,7 +145,9 @@ export async function runDemonstration(id: string, plan: WebDemonstration, input
       const result = step.action === "click" ? await runtime.call("click", { ...params, awaitPage: true })
         : step.action === "fill" ? await runtime.call("fill", { ...params, value })
         : await runtime.call("select_option", { ...params, values: { label: value } });
-      if (isJsonObject(result) && (result.newTab || result.dialog || result.typing === "failed")) throw new Error("页面需要你接手，请查看当前步骤。");
+      const rejectedFill = step.action === "fill" && isJsonObject(result) && isJsonObject(result.readback)
+        && (result.readback.match === "not_held" || result.readback.match === "different");
+      if (rejectedFill || (isJsonObject(result) && (result.newTab || result.dialog || result.typing === "failed"))) throw new Error("页面需要你接手，请查看当前步骤。");
       completed++;
     }
 
