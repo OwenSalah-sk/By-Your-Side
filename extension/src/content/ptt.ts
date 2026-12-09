@@ -1,5 +1,6 @@
 import { plainError } from "../../../shared/user-facing.js";
 import { PTT_KEY, pttKeyOf, type PttPageMessage } from "../shared/ptt.js";
+import { PTT_LAB_KEY, isLabOn } from "../shared/voice-labs.js";
 import { extensionAlive } from "./alive.js";
 import { createPttCapsule } from "./ptt-capsule.js";
 import { createPttKeys } from "./ptt-keys.js";
@@ -33,11 +34,13 @@ export function installPushToTalkKeys(companion?: PttCompanion): void {
   const capsule = createPttCapsule();
 
   let key = pttKeyOf(undefined);
-  void chrome.storage.local.get(PTT_KEY).then(got => { key = pttKeyOf(got[PTT_KEY]); });
+  let enabled = false;
+  void chrome.storage.local.get([PTT_KEY, PTT_LAB_KEY]).then(got => { key = pttKeyOf(got[PTT_KEY]); enabled = isLabOn(got[PTT_LAB_KEY]); });
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !(PTT_KEY in changes)) return;
+    if (area !== "local" || !(PTT_KEY in changes || PTT_LAB_KEY in changes)) return;
     keys.reset();
-    key = pttKeyOf(changes[PTT_KEY].newValue);
+    if (PTT_KEY in changes) key = pttKeyOf(changes[PTT_KEY].newValue);
+    if (PTT_LAB_KEY in changes) enabled = isLabOn(changes[PTT_LAB_KEY].newValue);
   });
 
   const keys = createPttKeys({
@@ -54,7 +57,7 @@ export function installPushToTalkKeys(companion?: PttCompanion): void {
   }, () => key);
 
   for (const type of ["keydown", "keyup"] as const) {
-    addEventListener(type, event => { if (event.isTrusted && extensionAlive()) keys.handle({ type, code: event.code, repeat: event.repeat }); }, true);
+    addEventListener(type, event => { if (enabled && event.isTrusted && extensionAlive()) keys.handle({ type, code: event.code, repeat: event.repeat }); }, true);
   }
 
   addEventListener("blur", event => { if (event.isTrusted) keys.reset(); });

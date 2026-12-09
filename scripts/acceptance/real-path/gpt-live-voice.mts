@@ -121,7 +121,7 @@ try {
   }
   panel = await rp.attach(await rp.openSidePanel());
   await rp.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, panel);
-  const items = { ...modelStorageItems(plan), "inproc_cred:openai-codex": voicePlan.credential, inproc_voice_model: VOICE_MODEL };
+  const items = { ...modelStorageItems(plan), "inproc_cred:openai-codex": voicePlan.credential, inproc_voice_model: VOICE_MODEL, lab_voice_chat: true };
   if (queuedModel) Object.assign(items, modelStorageItems({ providerId: "custom", modelId: "demo-model", credential: { type: "api_key", key: "local-fixture" }, baseUrl: queuedModel.baseUrl }), { inproc_fast_model_config: { provider: voicePlan.providerId, modelId: voicePlan.modelId } });
   if (fastPlan) {
     const { inproc_model_config: fastConfig, ...fastCredentials } = modelStorageItems(fastPlan);

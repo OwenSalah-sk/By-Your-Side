@@ -52,11 +52,14 @@ try {
   await rp.evaluate(page, `location.hash = 'connections'`);
   await until(async () => await rp.evaluate(page, `location.hash === '#models' && document.querySelector('[data-settings-panel="models"] .connections-section').checkVisibility()`) || undefined, 5000, '旧连接链接并入模型页');
   await rp.screenshot(page, join(out, '01-first-use.png'));
-  assert.equal(await rp.evaluate(page, `document.querySelectorAll('[data-settings-page]').length`), 7, '设置页应有七个独立入口');
+  assert.equal(await rp.evaluate(page, `document.querySelectorAll('[data-settings-page]').length`), 6, '设置页应有六个独立入口');
+  await rp.evaluate(page, `location.hash = 'voice'`);
+  await until(async () => await rp.evaluate(page, `location.hash === '#labs' && document.querySelector('[data-settings-panel="labs"]').checkVisibility()`) || undefined, 5000, '旧语音链接进入实验功能');
+  await rp.evaluate(page, `location.hash = 'models'`);
   assert.equal(await rp.evaluate(page, `['.fast-model-row','.backup-model-row','.speed-settings'].every(s => !document.querySelector(s).checkVisibility())`), true, '首次无连接时不显示快速、备用和测速');
   const firstOrder = await rp.evaluate(page, `({connection:document.querySelector('.connections-section').getBoundingClientRect().top,models:document.querySelector('.model-section').getBoundingClientRect().top})`) as { connection: number; models: number };
   assert.ok(firstOrder.connection < firstOrder.models, '首次无连接时先看到连接服务商');
-  checked.push('七页导航、首次空状态隐藏无意义模型设置、连接优先');
+  checked.push('六页导航、旧语音链接进实验功能、首次空状态隐藏无意义模型设置、连接优先');
   if (!process.argv.includes('--navigation-only')) {
     await rp.evaluate(page, `chrome.storage.local.set({inproc_model_config:{provider:'stepfun',modelId:'step-3.7-flash'},'inproc_cred:stepfun':{type:'api_key',key:'acceptance-not-a-real-key'}})`);
     await until(async () => (await text('#main-model-picker')).includes('step-3.7-flash') || undefined, 5000, '主模型显示');
@@ -123,6 +126,7 @@ try {
     await rp.evaluate(page, `chrome.storage.local.set({inproc_model_config:{provider:'custom',modelId:'settings-local-model',baseUrl:${JSON.stringify(good.baseUrl)}}})`);
     const panel = await rp.attach(await rp.openSidePanel());
     await until(async () => await rp.evaluate(panel, `document.querySelector('#input') !== null`) || undefined, 15000, '侧栏准备好');
+    assert.equal(await rp.evaluate(panel, `document.querySelector('#composer .voice-start')?.checkVisibility() ?? false`), false, '语音对话实验开关关着时，输入框旁没有语音按钮');
     await rp.click(panel, '#input'); await rp.typeText(panel, 'LOCAL_ENDPOINT_CHECK'); await rp.pressEnter(panel);
     await until(async () => await rp.evaluate(panel, `document.body.textContent.includes('连接地址已更新')`) || undefined, 20000, '真实任务使用新地址');
     assert.equal(good.requests.length, oldRequests, '旧地址没有收到新凭据的请求');
@@ -130,7 +134,12 @@ try {
     await choose('main', 'stepfun', 'step-3.7-flash');
     checked.push('更新地址与密钥配对、旧模型对象仍发往新地址、Esc 与焦点返回');
 
-    await nav('voice');
+    assert.equal(await rp.evaluate(page, `document.querySelector('[data-settings-page="voice"]')`), null, '导航里不再有单独的语音分区');
+    await nav('labs');
+    assert.equal(await rp.evaluate(page, `document.querySelector('[data-lab-detail="voice-chat"]').hidden && !document.querySelector('#lab-voice-chat').checked`), true, '新用户的语音对话默认关闭，细项收起');
+    await click('#lab-voice-chat');
+    await until(async () => await stored('lab_voice_chat') === true || undefined, 5000, '打开语音对话实验开关');
+    await until(async () => await rp.evaluate(page, `!document.querySelector('[data-lab-detail="voice-chat"]').hidden`) || undefined, 5000, '打开后展开语音模型和音色');
     await click('[data-model="stepaudio-2.5-realtime"]');
     await until(async () => await stored('inproc_voice_model') === 'stepaudio-2.5-realtime' || undefined, 5000, '语音模型保存');
     await click('[data-voice="qingchunshaonv"]');

@@ -23,6 +23,8 @@ html, body.settings-page { height: auto; min-height: 100%; overflow-x: clip; }
 .settings-page-head h1 { margin: 0; font-size: var(--fs-read); font-weight: 600; }
 .settings-panel { display: flex; flex-direction: column; gap: var(--s-5); }
 .settings-panel[hidden] { display: none; }
+.lab-detail { display: flex; flex-direction: column; gap: var(--s-5); }
+.lab-detail[hidden] { display: none; }
 #settings.is-unconnected [data-settings-panel="models"] > .connections-section { order: -1; }
 #settings.is-unconnected .fast-model-row, #settings.is-unconnected .backup-model-row, #settings.is-unconnected .backup-note, #settings.is-unconnected .speed-settings { display: none; }
 .settings-panel > .sx:first-child > .sx-head h2:not(#dictation-title) { display: none; }
