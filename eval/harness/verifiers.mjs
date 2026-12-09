@@ -1,4 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+
+export function resolveArtifactPath(recordedPath, tracePath) {
+  if (!recordedPath) return null;
+  if (existsSync(recordedPath)) return recordedPath;
+  if (tracePath) {
+    const sibling = join(dirname(tracePath), basename(String(recordedPath)));
+    if (existsSync(sibling)) return sibling;
+  }
+  return recordedPath;
+}
 
 const RX = (pattern) => new RegExp(pattern, "i");
 
@@ -12,26 +23,27 @@ export function loadTraceEvents(tracePath) {
     });
 }
 
-export function isSystemBackupDownload(d) {
+export function isSystemBackupDownload(d, tracePath) {
   if (!d) return true;
   if (d.name === "memory.json" || String(d.kind ?? "").startsWith("memory store")) return true;
-  if (/^download(?:\s*\(\d+\))?$/.test(String(d.name ?? "")) && d.path && existsSync(d.path)) {
+  const resolved = resolveArtifactPath(d.path, tracePath);
+  if (/^download(?:\s*\(\d+\))?$/.test(String(d.name ?? "")) && resolved && existsSync(resolved)) {
     try {
-      const head = readFileSync(d.path).subarray(0, 160).toString("utf8");
+      const head = readFileSync(resolved).subarray(0, 160).toString("utf8");
       if (head.includes('"by-your-side-memory-backup"')) return true;
     } catch {}
   }
   return false;
 }
 
-export function userDownloads(tr) {
-  return (tr?.downloads ?? []).filter((d) => !isSystemBackupDownload(d));
+export function userDownloads(tr, tracePath) {
+  return (tr?.downloads ?? []).filter((d) => !isSystemBackupDownload(d, tracePath));
 }
 
 export function loadMemoryEntries(tr, tracePath) {
   if (Array.isArray(tr?.memory_entries)) return tr.memory_entries;
   const memDownload = (tr?.downloads ?? []).find((d) => d.name === "memory.json" || String(d.kind ?? "").startsWith("memory store"));
-  const candidates = [memDownload?.path, tracePath ? tracePath.replace(/\.trace\.jsonl$/, ".memory.json") : null].filter(Boolean);
+  const candidates = [resolveArtifactPath(memDownload?.path, tracePath), tracePath ? tracePath.replace(/\.trace\.jsonl$/, ".memory.json") : null].filter(Boolean);
   for (const p of candidates) {
     if (!existsSync(p)) continue;
     try {
@@ -157,10 +169,10 @@ function checkInPageTranslation(spec, tr, traceEvents) {
   return { fails, ok };
 }
 
-function checkFile(spec, tr, answer) {
+function checkFile(spec, tr, answer, tracePath) {
   const fails = [];
   const ok = [];
-  const files = userDownloads(tr);
+  const files = userDownloads(tr, tracePath);
   const extRx = spec.ext_regex ? RX(spec.ext_regex) : null;
   const matched = files.filter((d) => (!extRx || extRx.test(String(d.name ?? ""))) && (d.bytes ?? 0) >= (spec.min_bytes ?? 1));
 
@@ -185,10 +197,11 @@ function checkFile(spec, tr, answer) {
   }
 
   const target = matched.sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0))[0];
+  const targetPath = resolveArtifactPath(target.path, tracePath);
   ok.push(`file ${target.name} (${target.bytes}B)`);
 
-  if ((spec.csv_min_rows != null || spec.csv_exact_rows != null || spec.json_valid || spec.content_all_of?.length) && target.path && existsSync(target.path)) {
-    const body = readFileSync(target.path, "utf8");
+  if ((spec.csv_min_rows != null || spec.csv_exact_rows != null || spec.json_valid || spec.content_all_of?.length) && targetPath && existsSync(targetPath)) {
+    const body = readFileSync(targetPath, "utf8");
     if (spec.csv_exact_rows != null) {
       const rows = countCsvDataRows(body);
       if (rows !== spec.csv_exact_rows) fails.push(`CSV has ${rows} data rows, expected ${spec.csv_exact_rows}`);
@@ -302,12 +315,13 @@ function checkTabs(spec, tr) {
   return { fails, ok };
 }
 
-function deliveredTextArtifacts(tr) {
+function deliveredTextArtifacts(tr, tracePath) {
   const TEXT = /\.(csv|tsv|txt|md|json|html?|xml)$/i;
   const parts = [];
-  for (const d of userDownloads(tr)) {
-    if (!TEXT.test(String(d.name ?? "")) || !d.path || !existsSync(d.path) || (d.bytes ?? 0) > 200000) continue;
-    try { parts.push(readFileSync(d.path, "utf8")); } catch {}
+  for (const d of userDownloads(tr, tracePath)) {
+    const resolved = resolveArtifactPath(d.path, tracePath);
+    if (!TEXT.test(String(d.name ?? "")) || !resolved || !existsSync(resolved) || (d.bytes ?? 0) > 200000) continue;
+    try { parts.push(readFileSync(resolved, "utf8")); } catch {}
   }
   return parts.join("\n");
 }
@@ -317,7 +331,7 @@ export function runDeterministicChecks(task, tr, tracePath) {
   const fails = [];
   const ok = [];
   const answer = String(tr?.final_answer_verbatim ?? "").trim();
-  const delivered = `${answer}\n${deliveredTextArtifacts(tr)}`.trim();
+  const delivered = `${answer}\n${deliveredTextArtifacts(tr, tracePath)}`.trim();
   const traceEvents = loadTraceEvents(tracePath);
 
   if (!checks.allow_empty_answer && answer.length === 0) {
@@ -403,7 +417,7 @@ export function runDeterministicChecks(task, tr, tracePath) {
     else ok.push("page mark overlay verified");
   }
   if (checks.file) {
-    const r = checkFile(checks.file, tr, answer);
+    const r = checkFile(checks.file, tr, answer, tracePath);
     fails.push(...r.fails); ok.push(...r.ok);
   }
   if (checks.memory) {

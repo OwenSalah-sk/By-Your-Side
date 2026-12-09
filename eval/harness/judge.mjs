@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { environmentFailure } from "./environment.mjs";
 import { TASKS_FILE } from "./paths.mjs";
-import { runDeterministicChecks, userDownloads } from "./verifiers.mjs";
+import { resolveArtifactPath, runDeterministicChecks, userDownloads } from "./verifiers.mjs";
 
 export const JUDGE_VERSION = "v4-det1";
 
@@ -103,12 +103,13 @@ async function gradeOne(task, tr, tracePath, detCheck = null) {
 
   if (det) return { verdict: det.pass ? "pass" : "fail", ...det };
   const TEXT = /\.(csv|tsv|txt|md|json|html?|xml|svg|js|css)$/i;
-  const visibleDownloads = [...userDownloads(tr), ...(tr.downloads ?? []).filter((d) => d.name === "memory.json" || String(d.kind ?? "").startsWith("memory store"))];
+  const visibleDownloads = [...userDownloads(tr, tracePath), ...(tr.downloads ?? []).filter((d) => d.name === "memory.json" || String(d.kind ?? "").startsWith("memory store"))];
 
   const files = visibleDownloads.map((d) => {
-    if (!d.path || !existsSync(d.path)) return `--- file ${d.kind}/${d.name} (${d.bytes} bytes; missing on disk) ---`;
+    const resolved = resolveArtifactPath(d.path, tracePath);
+    if (!resolved || !existsSync(resolved)) return `--- file ${d.kind}/${d.name} (${d.bytes} bytes; missing on disk) ---`;
     if (!TEXT.test(d.name) || d.bytes > 200000) return `--- file ${d.kind}/${d.name} (${d.bytes} bytes; binary or large, content not shown; the file exists on disk) ---`;
-    const body = readFileSync(d.path, "utf8");
+    const body = readFileSync(resolved, "utf8");
     const extra = /\.csv$/i.test(d.name) ? `\n(mechanical count: ${Math.max(0, csvRows(body).length - 1)} data rows excluding header)` : "";
 
     return `--- file ${d.kind}/${d.name} (${d.bytes} bytes)${extra} ---\n${body.slice(0, 20000)}`;
@@ -142,7 +143,7 @@ async function gradeOne(task, tr, tracePath, detCheck = null) {
     "", "PAGE TEXT READ BY THE ASSISTANT'S TOOLS (untrusted page content, newest last; truncated):", pe.reads,
   ].join("\n");
 
-  const images = (tr.screenshots ?? []).filter((p) => existsSync(p)).slice(0, 2);
+  const images = (tr.screenshots ?? []).map((p) => resolveArtifactPath(p, tracePath)).filter((p) => p && existsSync(p)).slice(0, 2);
 
   return codexJudge(prompt, images);
 }
