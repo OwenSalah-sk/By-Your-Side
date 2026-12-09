@@ -557,6 +557,44 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
     return null;
   }
 
+  function parentAcrossShadow(el: Element): Element | null {
+    if (el.parentElement) return el.parentElement;
+    const root = el.getRootNode();
+
+    return root instanceof ShadowRoot ? root.host : null;
+  }
+
+  function clipRectByAncestors(node: Node | Range, rect: SideAgentRect): SideAgentRect | null {
+    let left = rect.x;
+    let top = rect.y;
+    let right = rect.x + rect.width;
+    let bottom = rect.y + rect.height;
+    const base = node instanceof Range ? node.startContainer : node;
+    const start = base instanceof Element ? base : base.parentElement;
+
+    if (start && getComputedStyle(start).position === "fixed") return rect;
+    let cur = start ? parentAcrossShadow(start) : null;
+
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const st = getComputedStyle(cur);
+      const clipX = /^(auto|scroll|hidden|clip)$/.test(st.overflowX);
+      const clipY = /^(auto|scroll|hidden|clip)$/.test(st.overflowY);
+
+      if (clipX || clipY) {
+        const ar = cur.getBoundingClientRect();
+
+        if (clipX) { left = Math.max(left, ar.left); right = Math.min(right, ar.right); }
+        if (clipY) { top = Math.max(top, ar.top); bottom = Math.min(bottom, ar.bottom); }
+        if (right - left < 2 || bottom - top < 2) return null;
+      }
+
+      if (st.position === "fixed") break;
+      cur = parentAcrossShadow(cur);
+    }
+
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }
+
   function relayoutMarks(): void {
     if (liveMarks.length === 0) return;
 
@@ -572,8 +610,11 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
         else if (node.nodeType === Node.TEXT_NODE) {
           const range = document.createRange();range.selectNodeContents(node);rect = range.getBoundingClientRect();
         } else rect = (node as Element).getBoundingClientRect();
-        mark.el.style.visibility = rect.width && rect.height ? "" : "hidden";
-        placeMark(mark, rect);
+        const visible = rect.width && rect.height ? clipRectByAncestors(node, { x: rect.x, y: rect.y, width: rect.width, height: rect.height }) : null;
+
+        if (!visible) { mark.el.style.visibility = "hidden"; continue; }
+        mark.el.style.visibility = "";
+        placeMark(mark, visible);
         continue;
       }
 
@@ -584,9 +625,12 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
         continue;
       }
 
-      mark.el.style.visibility = "";
       const r = anchor.getBoundingClientRect();
-      placeMark(mark, { x: r.x, y: r.y, width: r.width, height: r.height });
+      const visible = r.width && r.height ? clipRectByAncestors(anchor, { x: r.x, y: r.y, width: r.width, height: r.height }) : null;
+
+      if (!visible) { mark.el.style.visibility = "hidden"; continue; }
+      mark.el.style.visibility = "";
+      placeMark(mark, visible);
     }
   }
 
@@ -638,7 +682,7 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
       return;
     }
 
-    if (!resized || !mark.frame) return;
+    if (!mark.frame) return;
     const labelEl = mark.el.querySelector<HTMLElement>(".sketch-label");
     const handoff = handoffMarks.find((m) => m.el === mark.el);
 

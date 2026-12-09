@@ -119,10 +119,42 @@ import { fullerText, RANGE_INPUT_TYPES } from "../../../shared/page-readout.js";
       return r.width > 0 && r.height > 0;
     }
 
+    function parentAcrossShadow(el: Element): Element | null {
+      if (el.parentElement) return el.parentElement;
+      const root = el.getRootNode();
+
+      return root instanceof ShadowRoot ? root.host : null;
+    }
+
     function inViewport(el: Element): boolean {
       const r = el.getBoundingClientRect();
+      let left = Math.max(r.left, 0);
+      let top = Math.max(r.top, 0);
+      let right = Math.min(r.right, window.innerWidth);
+      let bottom = Math.min(r.bottom, window.innerHeight);
 
-      return r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+      if (right <= left || bottom <= top) return false;
+      if (getComputedStyle(el).position === "fixed") return true;
+      let cur = parentAcrossShadow(el);
+
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const st = getComputedStyle(cur);
+        const clipX = /^(auto|scroll|hidden|clip)$/.test(st.overflowX);
+        const clipY = /^(auto|scroll|hidden|clip)$/.test(st.overflowY);
+
+        if (clipX || clipY) {
+          const ar = cur.getBoundingClientRect();
+
+          if (clipX) { left = Math.max(left, ar.left); right = Math.min(right, ar.right); }
+          if (clipY) { top = Math.max(top, ar.top); bottom = Math.min(bottom, ar.bottom); }
+          if (right <= left || bottom <= top) return false;
+        }
+
+        if (st.position === "fixed") break;
+        cur = parentAcrossShadow(cur);
+      }
+
+      return true;
     }
 
     function cssLoc(el: Element): string {
