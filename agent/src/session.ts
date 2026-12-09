@@ -15,9 +15,10 @@ import { realtimeBrowserError, REALTIME_FILL_READBACK_TIMEOUT_MS, type RealtimeF
 import { classifyDirectExecutionFeedback, type ExecutionFeedback } from '../../shared/execution-feedback.js';
 import { isPageTextEvidence } from '../../shared/page-text-evidence.js';
 import { isTransientModelError } from "../../shared/provider-busy.js";
+import { providerConcurrency } from "../../shared/model-capabilities.js";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { elementText, redactObservedText } from './task-evidence.js';
-import { translationPrompt, isUntranslatedSentence, isProviderThrottle, salvageTranslations, needsTranslation, translationModelBlocks, restoreTranslationWhitespace, type TranslateMeta } from "./page-translation.js";
+import { translationPrompt, isUntranslatedSentence, isProviderThrottle, salvageTranslations, needsTranslation, translationModelBlocks, restoreTranslationWhitespace, translateWithMemory, type TranslateMeta } from "./page-translation.js";
 import type { TranslationBlock, TranslationReceipt, TranslationRequest, TranslationSegment } from "../../shared/page-translation.js";
 import { readingContext, readingHandoffContext, isReadingTranslation, READING_ACT_MARKER, READING_ANSWER_LIMIT, READING_KINDS, READING_KIND_SELECTION_LIMIT, type ReadingKind, type ReadingTranscript } from "../../shared/reading.js";
 import {createTaskResultsTool} from "./task-results.js";
@@ -377,7 +378,7 @@ export class BrowserAgentSession {
     return { requests, previous, key };
   }
 
-  async preparePageTranslation(request: TranslationRequest, toolCallId: string, signal?: AbortSignal): Promise<{ beforeDispatch: () => void; paragraphs?: number[] }> {
+  async preparePageTranslation(request: TranslationRequest, toolCallId: string, signal?: AbortSignal): Promise<{ beforeDispatch: () => void; paragraphs?: number[]; concurrency?: number }> {
     const epoch = this.controlEpoch;
     const { requests, previous, key } = this.translationInput();
     const beforeDispatch = () => {
@@ -385,13 +386,20 @@ export class BrowserAgentSession {
         || key !== this.translationInput().key) throw new Error(STALE_STEP_MESSAGE);
     };
     beforeDispatch();
+    const activeModel = this.modelRuntime?.fastModel?.() ?? this.session?.model;
+    const concurrency = activeModel ? providerConcurrency(activeModel.provider) : undefined;
+    const grant = (paragraphs?: number[]) => ({
+      beforeDispatch,
+      ...(paragraphs ? { paragraphs } : {}),
+      ...(concurrency !== undefined ? { concurrency } : {}),
+    });
     const ui = this.authorizedDisplayCall;
-    if (!request.scope && ui?.id === toolCallId && ui.pageTranslationControl) return { beforeDispatch };
+    if (!request.scope && ui?.id === toolCallId && ui.pageTranslationControl) return grant();
     if (!requests.every(intactTranslationRequest)) throw new Error('当前指令无法原样核对，未改动网页。');
     if (!request.scope && requests.length === 1 && WHOLE_PAGE_TRANSLATION.test(requests[0]!.trim())
-      && request.tabId === this.activeGoalPage?.tabId) return { beforeDispatch };
+      && request.tabId === this.activeGoalPage?.tabId) return grant();
 
-    const host = this.sideHost(), model = this.modelRuntime?.fastModel?.() ?? this.session?.model;
+    const host = this.sideHost(), model = activeModel;
     if (!host || !model) throw new Error('网页翻译授权无法核对，未改动页面。');
     if (this.translationIntent?.key !== key) {
       const pending = translationDestination(host, model, requests, previous, signal);
@@ -410,9 +418,9 @@ export class BrowserAgentSession {
     }
     beforeDispatch();
     if (!intent) throw new Error('本轮用户没有明确授权把译文写进网页，未改动页面。需要在侧栏或语音交付时，读取指定原文并直接给出译文。');
-    if (intent.destination === 'whole' && !request.scope) return { beforeDispatch };
+    if (intent.destination === 'whole' && !request.scope) return grant();
     if (intent.destination !== 'scoped' || !request.scope) throw new Error('网页翻译范围与本轮用户授权不符，未改动页面。');
-    if (intent.paragraphs) return { beforeDispatch, paragraphs: intent.paragraphs };
+    if (intent.paragraphs) return grant(intent.paragraphs);
 
     const targetKey = JSON.stringify([key, request.scope]);
     if (this.translationTargets?.key !== targetKey) {
@@ -427,7 +435,7 @@ export class BrowserAgentSession {
     }
     beforeDispatch();
     if (!matched) throw new Error('无法核对所选原文与用户指定的段落，未改动页面。');
-    return { beforeDispatch };
+    return grant();
   }
 
   private readonly quoteSources = new AnswerSources();
@@ -2203,27 +2211,15 @@ return;}
 
   async translatePageBatch(blocks: TranslationBlock[], language: string, signal: AbortSignal, meta?: TranslateMeta): Promise<TranslationSegment[]> {
     const model = this.translationModel();
-    const known = model && !meta?.retry ? blocks.map(block => translationMemory.get(translationMemory.key(model, language, this.translationStyleText(), block))) : [];
-    const startedAt = Date.now();
-    const remembered = new Map<TranslationBlock, string[]>();
+    const style = this.translationStyleText();
+    const batchMeta = meta ?? { batch: 0, depth: 0, retry: false };
 
-    if (known.some(Boolean)) {
-      const texts = await Promise.race([Promise.all(known.map(item => item ?? Promise.resolve(null))), new Promise<never>((_, reject) => {
-        if (signal.aborted) reject(signal.reason);
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      })]);
-
-      blocks.forEach((block, i) => { const got = texts[i]; if (got && this.usableTranslation(block, language, got)) remembered.set(block, got); });
-    }
-
-    const missing = blocks.filter(block => !remembered.has(block));
-    const fromMemory = [...remembered].flatMap(([block, texts]) => block.segments.map((segment, j) => ({ id: segment.id, text: texts[j]! })));
-
-    if (remembered.size) this.runTrace?.record("page_translation_request", { ...meta, phase: "remembered", blocks: remembered.size, waitedMs: Date.now() - startedAt });
-
-    if (!missing.length) return fromMemory;
-
-    return [...fromMemory, ...await this.translateAndRemember(missing, language, signal, meta ?? { batch: 0, depth: 0, retry: false })];
+    return translateWithMemory(blocks, signal, {
+      lookup: block => model && !meta?.retry ? translationMemory.get(translationMemory.key(model, language, style, block)) : undefined,
+      isUsable: (block, texts) => this.usableTranslation(block, language, texts),
+      translate: missing => this.translateAndRemember(missing, language, signal, batchMeta),
+      onRemembered: (count, waitedMs) => this.runTrace?.record("page_translation_request", { ...meta, phase: "remembered", blocks: count, waitedMs }),
+    });
   }
 
   private async requestPageTranslation(blocks: TranslationBlock[], language: string, signal: AbortSignal, meta?: TranslateMeta): Promise<TranslationSegment[]> {
