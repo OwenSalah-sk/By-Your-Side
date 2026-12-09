@@ -2202,7 +2202,7 @@ async function writeField<T extends { range?: InputRangeReadout | null; select?:
 }
 
 export async function fill(
-  params: { target: string; value?: string; from?: FillSource; copyRange?: CopyTextRange; tabId?: number; expectedDocumentId?:string; expectedBackendNodeId?:number; memory?: ToolContract["fill"]["params"]["memory"]; submit?: boolean },
+  params: { target: string; value?: string; from?: FillSource; copyRange?: CopyTextRange; tabId?: number; expectedDocumentId?:string; expectedBackendNodeId?:number; memory?: ToolContract["fill"]["params"]["memory"]; submit?: boolean; blur?: boolean },
   sessionId: string = LEAD_SESSION_ID,
   beforeDispatch?: DispatchGuard,
   showCursor = !beforeDispatch,
@@ -2260,6 +2260,15 @@ export async function fill(
   const data = copied === undefined ? written : { ...written, source: sourceSummary(copied), ...(copyProof ? { copyProof } : {}), ...(written.readback ? { readback: withoutText(written.readback) } : {}) };
 
   rememberFilled(data.readback, sessionId, value);
+
+  if (params.blur && data.typing !== "failed" && data.readback?.match !== "not_held" && data.readback?.match !== "different") {
+    const blurTabId = params.tabId ?? (await resolveWorkingTab(undefined, sessionId)).id;
+    if (blurTabId != null) {
+      await sendCommand(blurTabId, "Runtime.evaluate", {
+        expression: "(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); return true; })()",
+      }).catch(() => {});
+    }
+  }
 
   if (!params.submit) return data;
 

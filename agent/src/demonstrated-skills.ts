@@ -77,7 +77,7 @@ async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-async function waitForResult(runtime: LearnedOperationRuntime, tabId: number, target: string): Promise<ResultReading> {
+async function waitForTarget(runtime: LearnedOperationRuntime, tabId: number, target: string): Promise<ResultReading> {
   const deadline = Date.now() + 5_000;
   while (true) {
     try {
@@ -90,7 +90,7 @@ async function waitForResult(runtime: LearnedOperationRuntime, tabId: number, ta
 }
 
 async function readUpdatedResult(runtime: LearnedOperationRuntime, tabId: number, target: string, before: ResultReading | null): Promise<string> {
-  const result = await waitForResult(runtime, tabId, target);
+  const result = await waitForTarget(runtime, tabId, target);
   const documentChanged = !!before?.documentId && !!result.documentId && before.documentId !== result.documentId;
   if (!before || documentChanged || before.text.trim() !== result.text.trim()) return result.text;
 
@@ -140,10 +140,11 @@ export async function runDemonstration(id: string, plan: WebDemonstration, input
         checkingBaseline = false;
       }
       const target = targetFor(plan.site, step);
+      await waitForTarget(runtime, tabId, target);
       const value = input[`p${index + 1}`];
       const params = { tabId, target };
       const result = step.action === "click" ? await runtime.call("click", { ...params, awaitPage: true })
-        : step.action === "fill" ? await runtime.call("fill", { ...params, value })
+        : step.action === "fill" ? await runtime.call("fill", { ...params, value, blur: true })
         : await runtime.call("select_option", { ...params, values: { label: value } });
       const rejectedFill = step.action === "fill" && isJsonObject(result) && isJsonObject(result.readback)
         && (result.readback.match === "not_held" || result.readback.match === "different");
@@ -162,7 +163,7 @@ export async function runDemonstration(id: string, plan: WebDemonstration, input
     const reason = cause instanceof Error ? cause.message : String(cause);
 
     const marker = reason.indexOf("DEMONSTRATION_TARGET:");
-    const detail = marker >= 0 ? reason.slice(marker + "DEMONSTRATION_TARGET:".length).split("\n")[0]!.trim() : reason;
+    const detail = marker >= 0 ? reason.slice(marker + "DEMONSTRATION_TARGET:".length).split(/\n|\s+at\s+/u)[0]!.trim() : reason;
 
     return fail(label ? `第 ${failedStep + 1} 步「${label}」停下了。 ${detail}` : detail, label && marker >= 0 ? failedStep : undefined);
   }
