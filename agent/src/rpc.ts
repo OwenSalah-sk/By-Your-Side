@@ -53,6 +53,8 @@ interface Pending {
   name: string;
   startedAt: number;
   sessionId?: string;
+  programId?: string;
+  waiting?: boolean;
   cleanup?: () => void;
   onTimeout: () => void;
 }
@@ -124,6 +126,7 @@ export class ToolRpc {
   private dispatched = new Map<string, DispatchedCall>();
   private restrictedCalls = new Map<string, { tabId: number | null; url: string }>();
   private lateListeners = new Set<LateResultHandler>();
+  private waitListeners = new Map<string, (waiting: boolean) => void>();
   private sendFn: RpcSend | null;
   public onLateResult?: LateResultHandler;
   private pageTargets = new Map<string, { tabId: number | null; seq: number }>();
@@ -250,12 +253,25 @@ export class ToolRpc {
     return this.dispatched.get(id)?.heldReason;
   }
 
+  private notifyWait(entry: Pending, waiting: boolean): void {
+    if ((entry.waiting ?? false) === waiting) return;
+    entry.waiting = waiting;
+    if (entry.programId) this.waitListeners.get(entry.programId)?.(waiting);
+  }
+
+  watchProgramWait(programId: string, onWaiting: (waiting: boolean) => void): () => void {
+    this.waitListeners.set(programId, onWaiting);
+
+    return () => { if (this.waitListeners.get(programId) === onWaiting) this.waitListeners.delete(programId); };
+  }
+
   waitingForUser(id: string, waiting: boolean): void {
     const entry = this.pending.get(id);
 
     if (!entry) return;
     clearTimeout(entry.timer);
     entry.timer = setTimeout(entry.onTimeout, waiting ? USER_CONFIRM_TIMEOUT_MS : DEFAULT_TOOL_TIMEOUT_MS);
+    this.notifyWait(entry, waiting);
   }
 
   noteToolFact(id: string, fact: ToolExecutionFact): void {
@@ -322,6 +338,7 @@ export class ToolRpc {
 
         if (!pending) return;
         clearTimeout(pending.timer); pending.cleanup?.(); this.pending.delete(id);
+        this.notifyWait(pending, false);
         const disp = this.dispatched.get(id);
         const guideAbort = name === "guide_step";
 
@@ -336,13 +353,17 @@ export class ToolRpc {
 
         const reason = guideAbort
           ? GUIDE_STOPPED_TEXT
-          : "Readback cancelled";
+          : programId && signal?.reason instanceof Error
+            ? signal.reason.message
+            : "Readback cancelled";
         reject(Object.assign(new Error(reason), { executionFact: guideAbort ? "not_executed" : "unknown" }));
       };
 
       const onTimeout = () => {
-        this.pending.get(id)?.cleanup?.();
+        const timedOut = this.pending.get(id);
+        timedOut?.cleanup?.();
         this.pending.delete(id);
+        if (timedOut) this.notifyWait(timedOut, false);
         const disp = this.dispatched.get(id);
 
         if (disp) {
@@ -357,7 +378,7 @@ export class ToolRpc {
 
       const timer = setTimeout(onTimeout, timeout);
 
-      const pendingEntry: Pending = { resolve, reject, timer, name, startedAt: Date.now(), sessionId, onTimeout };
+      const pendingEntry: Pending = { resolve, reject, timer, name, startedAt: Date.now(), sessionId, programId, onTimeout };
 
       if (signal) pendingEntry.cleanup = () => signal.removeEventListener('abort', abort);
       this.pending.set(id, pendingEntry);
@@ -479,6 +500,7 @@ export class ToolRpc {
     clearTimeout(entry.timer);
     entry.cleanup?.();
     this.pending.delete(id);
+    this.notifyWait(entry, false);
     const fact: ToolExecutionFact = executionFact ?? (ok ? "executed" : "unknown");
     const disp = this.dispatched.get(id);
 
@@ -537,6 +559,7 @@ export class ToolRpc {
     for (const [id, entry] of this.pending.entries()) {
       clearTimeout(entry.timer);
       entry.cleanup?.();
+      this.notifyWait(entry, false);
       const disp = this.dispatched.get(id);
 
       if (disp) {

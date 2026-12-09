@@ -2,6 +2,7 @@ import { addAxRefs, isAxRef, snapshotRefKind } from "../axstate.js";
 import { sendCommand } from "../debugger.js";
 import { isolatedReadContext } from "../isolated-read-context.js";
 import { parseTarget, resolveArgs, resolveTargetSelector } from "../../shared/target.js";
+import { DEMONSTRATION_GUARDS } from "../../../../shared/demonstrated-skill.js";
 import { wrapPageContent } from "../../../../shared/untrusted.js";
 
 type RevealFact = "controls" | "label" | "search" | "form" | "words";
@@ -96,7 +97,7 @@ async function resolveField(tabId: number, where: { backendNodeId: number } | { 
 
   if (!parsed || parsed.kind === "ref") return undefined;
   const args = resolveArgs(parsed);
-  const expression = `(${resolveTargetSelector.toString()})(${JSON.stringify(args.kind)}, ${JSON.stringify(args.selector)})`;
+  const expression = `(${resolveTargetSelector.toString()})(${JSON.stringify(args.kind)}, ${JSON.stringify(args.selector)}, ${JSON.stringify(DEMONSTRATION_GUARDS)})`;
   const found = await sendCommand<{ result?: { objectId?: string }; exceptionDetails?: unknown }>(tabId, "Runtime.evaluate", { expression, contextId, objectGroup });
 
   return found.exceptionDetails ? undefined : found.result?.objectId;

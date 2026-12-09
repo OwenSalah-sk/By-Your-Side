@@ -1,4 +1,4 @@
-import { demonstrationPath, isDemonstratedStep, type DemonstratedStep, type DemonstratedTarget, type DemonstrationAction } from "../../../shared/demonstrated-skill.js";
+import { DEMONSTRATION_GUARDS, demonstrationPath, isDemonstratedStep, type DemonstratedStep, type DemonstratedTarget, type DemonstrationAction } from "../../../shared/demonstrated-skill.js";
 import { redactCredentialText } from "../../../shared/untrusted.js";
 import type { DemonstrationCapture, DemonstrationPageControl } from "../shared/demonstration-messages.js";
 import { OVERLAY_ATTR } from "../shared/overlay.js";
@@ -33,19 +33,21 @@ function attributeOf(el: Element, keys: readonly NonNullable<DemonstratedTarget[
   }
 }
 
-function captureStep(el: Element, action: DemonstrationAction, repair: boolean): DemonstratedStep | null {
+function captureStep(el: Element, action: DemonstrationAction, repair: boolean): { step: DemonstratedStep } | { reason?: "unsafe" } {
   const path = demonstrationPath(new URL(location.href));
-  if (!path) return null;
+  if (!path) return {};
   const area = el.parentElement?.closest("main[id],section[id],form[id],nav[id],[role=region][id]");
   const areaId = area && attributeOf(area, ["id"])?.value;
   const attribute = attributeOf(el, action === "read" || repair ? ["id", "data-testid", "name"] : ["data-testid", "name"]);
   const label = action === "read" ? normalize(el.getAttribute("aria-label") || el.getAttribute("title") || (el instanceof HTMLTableElement ? el.caption?.textContent : "") || "结果区域") : labelOf(el);
   const step = { action, path, target: { tag: el.localName, label, ...(attribute ? { attribute } : {}), ...(areaId ? { area: areaId } : {}) } };
-  if (!isDemonstratedStep(step)) return null;
+  if (!isDemonstratedStep(step)) return {};
 
   try {
-    return resolveTargetSelector("demonstration", JSON.stringify({ site: location.origin, step })) === el ? step : null;
-  } catch { return null; }
+    return resolveTargetSelector("demonstration", JSON.stringify({ site: location.origin, step }), DEMONSTRATION_GUARDS) === el ? { step } : {};
+  } catch (error) {
+    return error instanceof Error && error.message.startsWith("DEMONSTRATION_UNSAFE:") ? { reason: "unsafe" } : {};
+  }
 }
 
 export function installDemonstrationCapture(): () => boolean {
@@ -57,9 +59,9 @@ export function installDemonstrationCapture(): () => boolean {
   const send = (message: DemonstrationCapture): void => { void chrome.runtime.sendMessage(message).catch(() => {}); };
   const record = (el: Element, action: DemonstrationAction): void => {
     if (!id) return;
-    const step = captureStep(el, action, repairing !== undefined);
-    if (step) send({ type: "web-demonstration-step", id, step });
-    else send({ type: "web-demonstration-blocked", id });
+    const result = captureStep(el, action, repairing !== undefined);
+    if ("step" in result) send({ type: "web-demonstration-step", id, step: result.step });
+    else send({ type: "web-demonstration-blocked", id, ...(result.reason ? { reason: result.reason } : {}) });
   };
 
   const click = (event: MouseEvent): void => {

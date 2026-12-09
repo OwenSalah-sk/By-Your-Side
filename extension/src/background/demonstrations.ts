@@ -97,6 +97,7 @@ export function installDemonstrations(busy: (tabId: number) => Promise<boolean>)
     enqueue(tabId, capture, async () => {
       if (message.type === "web-demonstration-blocked") {
         if (message.reason === "toggle") end(tabId, capture, { type: "error", message: "示范暂不支持复选框或单选按钮。已结束这次示范。" });
+        else if (message.reason === "unsafe") end(tabId, capture, { type: "error", message: "这一步需要你亲自操作，不能加入技能。" });
         else if (capture.picking && !capture.repair) {
           capture.picking = false;
           tell(capture.port, { type: "error", message: "请点一个可唯一识别的结果区域。" });

@@ -1,4 +1,4 @@
-import type { DemonstratedStep } from "../../../shared/demonstrated-skill.js";
+import type { DemonstratedStep, DemonstrationGuards } from "../../../shared/demonstrated-skill.js";
 
 type ParsedTarget =
   | { kind: "ref"; n: number }
@@ -98,7 +98,7 @@ export function resolveArgs(parsed: Exclude<ParsedTarget, { kind: "ref" }>): { k
   return { kind: parsed.kind, selector: parsed.sel };
 }
 
-export function resolveTargetSelector(kind: string, selector: string): Element {
+export function resolveTargetSelector(kind: string, selector: string, guards?: DemonstrationGuards): Element {
   const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
   const lower = (value: string) => normalize(value).toLowerCase();
 
@@ -415,26 +415,39 @@ export function resolveTargetSelector(kind: string, selector: string): Element {
     const el = matches[0]!;
     if (action === "read") return el;
 
+    // WHY: 表单内的同名控件（如 <input name="action|method|target|getAttribute">）会覆盖 DOM 属性，必须经原型读取原始属性防止跨站提交绕过。
+    const attr = (node: Element, name: string) => Element.prototype.getAttribute.call(node, name);
     const form = el instanceof HTMLInputElement || el instanceof HTMLButtonElement || el instanceof HTMLSelectElement ? el.form : null;
-    const field = [el.getAttribute("autocomplete"), el.getAttribute("id"), el.getAttribute("name"), target.label].join(" ");
-    const privateField = /password|passcode|one-time-code|credential|cc-|card|otp|密码|验证码|卡号/iu.test(field); // WHY: hardcode-ok 此函数单独序列化到页面隔离世界，敏感字段必须在操作当下检查。
+    const formMethod = (form ? attr(form, "method") || "get" : "get").trim().toLowerCase();
+    const formAction = form ? attr(form, "action") ?? "" : "";
+    const formTarget = (form ? attr(form, "target") || "" : "").trim().toLowerCase();
+    const field = [attr(el, "autocomplete"), attr(el, "id"), attr(el, "name"), attr(el, "placeholder"), attr(el, "aria-label"), target.label].join(" ");
+    const privateField = !guards?.sensitiveField || new RegExp(guards.sensitiveField, "i").test(field);
     if (action === "fill" || action === "select") {
       const searchInput = el instanceof HTMLInputElement && ["search", "text", "date", "number", "month", "week"].includes(el.type);
       const choice = action === "select" ? el instanceof HTMLSelectElement && !el.multiple : searchInput;
-      if (!choice || privateField || form && form.method !== "get") throw new Error("这一步需要你在网页上亲自填写或选择。");
+      const formUnsafe = !!form && (formMethod !== "get" || new URL(formAction, document.baseURI).origin !== site);
+      if (!choice || privateField || formUnsafe) throw new Error("这一步需要你在网页上亲自填写或选择。");
 
       return el;
     }
 
-    const defaultWindow = document.querySelector("base[target]")?.getAttribute("target") || "_self";
+    if (!guards?.unsafeClick || new RegExp(guards.unsafeClick, "i").test(target.label)) {
+      throw new Error("DEMONSTRATION_UNSAFE: 这一步需要你亲自操作，不能加入技能。");
+    }
+    const defaultWindow = (document.querySelector("base[target]")?.getAttribute("target") || "_self").trim().toLowerCase();
     if (el instanceof HTMLAnchorElement) {
       const next = new URL(el.href);
-      if (el.hasAttribute("download") || next.origin !== site || (el.target || defaultWindow) !== "_self") throw new Error("这一步会离开示范网页或下载文件，请手动打开。");
+      if (el.hasAttribute("download") || next.origin !== site || ((attr(el, "target") || defaultWindow).trim().toLowerCase()) !== "_self") throw new Error("这一步会离开示范网页或下载文件，请手动打开。");
     }
     const submitter = (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) && el.type === "submit";
-    if (submitter && form && ((el.getAttribute("formmethod") || form.method).toLowerCase() !== "get"
-      || new URL(el.getAttribute("formaction") || form.action, location.href).origin !== site
-      || (el.getAttribute("formtarget") || form.target || defaultWindow) !== "_self")) throw new Error("这一步会提交页面修改，请由你亲自操作。");
+    if (submitter && form) {
+      const rawFormAction = attr(el, "formaction")?.trim();
+      const effectiveMethod = (attr(el, "formmethod") || formMethod).trim().toLowerCase();
+      const effectiveAction = rawFormAction || formAction;
+      const effectiveTarget = (attr(el, "formtarget") || formTarget || defaultWindow).trim().toLowerCase();
+      if (effectiveMethod !== "get" || new URL(effectiveAction, document.baseURI).origin !== site || effectiveTarget !== "_self") throw new Error("这一步会提交页面修改，请由你亲自操作。");
+    }
 
     return el;
   }

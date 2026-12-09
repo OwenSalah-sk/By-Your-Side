@@ -1,6 +1,7 @@
 import { demonstrationInputs, type DemonstrationPlan } from "../../shared/demonstrated-skill.js";
 import { schemaMatches } from "../../shared/learned-operations.js";
 import { demonstrationSchema, runDemonstration } from "./demonstrated-skills.js";
+import { PausableAbort } from "./program-budget.js";
 import { SideCallError } from "./side-judgment.js";
 import type { ReadingKind } from "../../shared/reading.js";
 import { realtimeBrowserError, validateRealtimeBrowserTool, type RealtimeBrowserCall } from './realtime-browser-tools.js';
@@ -2514,18 +2515,20 @@ return true;}
       }
     };
     this.skillRuns.add(tabId);
-    const signal = AbortSignal.timeout(45_000);
+    const timer = new PausableAbort(45_000, new Error("技能运行超时，请检查网页后重试。"));
     const program = randomUUID();
-    const deadline = Date.now() + 45_000;
+    const unwatch = runtime.rpc.watchProgramWait(program, waiting => timer.setWaiting(waiting));
     const call: import("./learned-operations.js").LearnedOperationRuntime["call"] = (name, params) =>
-      runtime.rpc.call(name, params, undefined, undefined, program, epoch, undefined, signal, deadline, assertCurrent);
+      runtime.rpc.call(name, params, undefined, undefined, program, epoch, undefined, timer.signal, undefined, assertCurrent);
     try {
       await call("dialog_info", { tabId });
-      const result = await run({ call, signal, tabId });
+      const result = await run({ call, signal: timer.signal, tabId });
       assertCurrent();
 
       return result;
     } finally {
+      unwatch();
+      timer.dispose();
       this.skillRuns.delete(tabId);
     }
   }

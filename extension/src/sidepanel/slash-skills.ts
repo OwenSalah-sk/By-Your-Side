@@ -433,7 +433,7 @@ export function mountSlashSkills({ composerEl, inputEl, run, runOperation, openT
   manage.setAttribute("role", "dialog");
   manage.setAttribute("aria-label", "我的技能");
   manage.hidden = true;
-  document.body.append(shade, manage);
+  (document.getElementById("app") ?? document.body).append(shade, manage);
   let editing = false;
 
   let closeDemonstration: (() => void) | undefined;

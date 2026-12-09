@@ -1704,6 +1704,7 @@ async function executeToolCall(
 
   const checkIdentity=()=>{
     if(name==='page_translation'&&params.action==='settle')return;
+    if(cancelledToolCalls.has(id))throw new Error('操作已取消，操作未执行。');
     if(programExpired())throw new Error('网页程序已超时，操作未执行。');
     const current=conversationSummaries.find(c=>c.id===conversationId)?.runId;
 
@@ -2863,7 +2864,7 @@ spoken: async (text: string, context?: PageContext, card?: NudgeCard, typed = fa
   return sent;
 },
 stop: () => requestPanelControl("abort"),
-running: () => lastStatus !== "idle",
+running: () => lastStatus !== "idle" || [...statusBySession.values()].some((state) => state !== "idle"),
 notice: emitNotice,
 worksOn: isControllerWorkingOnTab,
 pauseFromPage: (tabId: number) => { void handleTakeover(tabId); requestPanelControl("pause", tabId); },

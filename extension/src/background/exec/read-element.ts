@@ -8,6 +8,7 @@ import { sendCommand } from "../debugger.js";
 import { assertNoPendingDialog } from "../page-events.js";
 import { getWorkingTabId, resolveReadableTab, resolveTabForRead } from "../state.js";
 import type { CopiedFieldProof } from '../../../../shared/copied-field.js';
+import { DEMONSTRATION_GUARDS } from "../../../../shared/demonstrated-skill.js";
 import { SENSITIVE_FIELD_NAME } from "../../../../shared/trace-sanitize.js";
 
 const MAX_ELEMENT_CHARS = 1_000_000;
@@ -335,7 +336,7 @@ async function readResolvedNode(
   check();
   const contextId = await isolatedReadContext(tabId);
   check();
-  const expression = `(${resolveTargetSelector.toString()})(${JSON.stringify(target.kind)}, ${JSON.stringify(target.selector)})`;
+  const expression = `(${resolveTargetSelector.toString()})(${JSON.stringify(target.kind)}, ${JSON.stringify(target.selector)}, ${JSON.stringify(DEMONSTRATION_GUARDS)})`;
 
   const evaluated = await sendCommand<{ result?: { objectId?: string }; exceptionDetails?: { exception?: { description?: string }; text?: string } }>(
     tabId,

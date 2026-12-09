@@ -1,6 +1,7 @@
 import { linkOwnsPoint, wrappedLinkPoint } from "../shared/wrapped-link.js";
 import {replaceEditableText} from "../shared/editable-text.js";
 import { readInputRange } from "../shared/range-input.js";
+import { DEMONSTRATION_GUARDS } from "../../../shared/demonstrated-skill.js";
 import type { InputRangeReadout } from "../../../shared/page-readout.js";
 import { parseTarget, resolveArgs, resolveTargetSelector } from "../shared/target.js";
 import { FILL_UNDO_SUBMIT } from "../relay.js";
@@ -43,7 +44,7 @@ import { FILL_UNDO_SUBMIT } from "../relay.js";
 
     const args = resolveArgs(parsed);
 
-    return resolveTargetSelector(args.kind, args.selector);
+    return resolveTargetSelector(args.kind, args.selector, DEMONSTRATION_GUARDS);
   }
 
 
