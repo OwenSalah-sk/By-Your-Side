@@ -14,12 +14,12 @@ function invokeBareFunction(code: string): string {
 }
 
 async function readContext(tabId: number): Promise<number> {
-  const tree = await sendCommand<{ frameTree?: { frame?: { id?: unknown } } }>(tabId, "Page.getFrameTree", {}, undefined, 2_000);
+  const tree = await sendCommand<{ frameTree?: { frame?: { id?: unknown } } }>(tabId, "Page.getFrameTree", {}, undefined, 5_000);
   const frameId = tree.frameTree?.frame?.id;
   if (typeof frameId !== "string" || !frameId) throw refused("无法确认读取文档。");
   const world = await sendCommand<{ executionContextId?: unknown }>(tabId, "Page.createIsolatedWorld", {
     frameId, worldName: `sideagent-readonly-${crypto.randomUUID()}`,
-  }, undefined, 2_000);
+  }, undefined, 5_000);
   const contextId = world.executionContextId;
   if (typeof contextId !== "number" || !Number.isInteger(contextId)) throw refused("无法建立隔离只读环境。");
   return contextId;
@@ -72,7 +72,7 @@ async function readData(tabId: number, remote: unknown): Promise<unknown> {
     try {
       const properties = await sendCommand<{ result?: unknown; exceptionDetails?: unknown }>(tabId, "Runtime.getProperties", {
         objectId: id, ownProperties: true, generatePreview: false,
-      }, undefined, 2_000);
+      }, undefined, 5_000);
       if (properties.exceptionDetails || !Array.isArray(properties.result)) throw refused("无法安全读取返回对象的自有数据字段。");
       const out: Record<string, unknown> | unknown[] = array ? [] : Object.create(null);
       for (const rawProperty of properties.result) {
@@ -119,7 +119,7 @@ export async function evaluateJs(
       disableBreaks: true,
       timeout: 3_000,
       objectGroup,
-    }, beforeExecute, 5_000);
+    }, beforeExecute, 8_000);
     if (result.exceptionDetails) throw refused(readFailure(result.exceptionDetails));
     return { value: await readData(tabId, result.result) };
   } finally {

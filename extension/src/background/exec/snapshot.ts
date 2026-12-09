@@ -27,6 +27,18 @@ import { pdfText, tabShowsPdf } from "./pdf-text.js";
 const URL_MOVED_DURING_READ = '读取期间页面地址已变化，请重新读取当前页面。';
 
 const PAGE_MOVE_WAIT_MS = 4_000;
+const LARGE_DOM_AX_LIMIT = 30_000;
+
+async function readDomElementCount(tabId: number): Promise<number> {
+  const results = await chrome.scripting.executeScript({
+    target: { tabId },
+    injectImmediately: true,
+    world: "ISOLATED",
+    func: () => document.getElementsByTagName("*").length,
+  }).catch(() => []);
+  const count = results[0]?.result;
+  return typeof count === "number" && Number.isFinite(count) ? count : 0;
+}
 
 interface SnapshotBody {
   text: string;
@@ -217,6 +229,21 @@ export async function snapshotTab(
     forgetPage(tabId);
 
     return { text, tabId };
+  }
+
+  if (!decision) {
+    const domCount = await readDomElementCount(tabId);
+    // WHY: Chrome does not cancel in-flight DOMSnapshot.captureSnapshot / Accessibility.getFullAXTree after JS timeout; on huge DOMs (>30k nodes) they block the renderer and extension IPC for tens of seconds.
+    if (domCount > LARGE_DOM_AX_LIMIT) {
+      const dom = await domSnapshot(tabId, "viewport");
+      clearAxSnapshot(tabId);
+      forgetPage(tabId);
+
+      return {
+        text: `[回退：页面节点过多（${domCount} 个元素），已跳过全页无障碍树以免阻塞浏览器，以下为当前视口简化 DOM 快照；旧 AX ref 已失效，请用本次 ref，长文档定向查找可用 js 或 read_element]\n${dom.text}`,
+        tabId,
+      };
+    }
   }
 
   try {

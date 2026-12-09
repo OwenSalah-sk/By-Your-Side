@@ -6,6 +6,7 @@ import { fullerText, RANGE_INPUT_TYPES } from "../../../shared/page-readout.js";
   if (typeof ns.snapshot === "function") return;
 
   const MAX_OUTPUT = 12_000;
+  const MAX_WALK_ELEMENTS = 15_000;
   const MAX_TEXT_LINE = 200;
   const MAX_LABEL = 60;
 
@@ -70,6 +71,13 @@ import { fullerText, RANGE_INPUT_TYPES } from "../../../shared/page-readout.js";
     const usedRefs = new Set<number>();
     let refCursor = 0;
     const lines: string[] = [];
+    let collectedChars = 0;
+    let visitedElements = 0;
+    let hitWalkLimit = false;
+    const pushLine = (line: string): void => {
+      lines.push(line);
+      collectedChars += line.length + 1;
+    };
     const described = new Set<Element>();
 
     function assignRef(el: Element): number {
@@ -271,17 +279,20 @@ import { fullerText, RANGE_INPUT_TYPES } from "../../../shared/page-readout.js";
 
       if (viewportOnly && !inViewport(parent)) return;
       const line = s.length > MAX_TEXT_LINE ? `${s.slice(0, MAX_TEXT_LINE - 3)}...` : s;
-      lines.push(`${pad(depth)}text: ${line}${fullPart(parent, s)}`);
+      pushLine(`${pad(depth)}text: ${line}${fullPart(parent, s)}`);
     }
 
     function walkChildren(root: Document | Element | ShadowRoot, depth: number): void {
       for (const child of Array.from(root.childNodes)) {
+        if (collectedChars > MAX_OUTPUT || hitWalkLimit) return;
         if (child.nodeType === 1) walkElement(child as Element, depth);
         else if (child.nodeType === 3) processText(child as Text, depth);
       }
     }
 
     function walkElement(el: Element, depth: number): void {
+      if (collectedChars > MAX_OUTPUT) return;
+      if (++visitedElements > MAX_WALK_ELEMENTS) { hitWalkLimit = true; return; }
       const tag = el.tagName.toLowerCase();
 
       if (SKIP_TAGS.has(tag)) return;
@@ -293,12 +304,12 @@ import { fullerText, RANGE_INPUT_TYPES } from "../../../shared/page-readout.js";
 
         if (viewportOnly) {
           if (!inViewport(el)) return;
-          lines.push(`${pad(depth)}[iframe src=${src} not-expanded]`);
+          pushLine(`${pad(depth)}[iframe src=${src} not-expanded]`);
 
           return;
         }
 
-        lines.push(`${pad(depth)}[iframe src=${src}]`);
+        pushLine(`${pad(depth)}[iframe src=${src}]`);
         let doc: Document | null = null;
 
         try {
@@ -315,7 +326,7 @@ import { fullerText, RANGE_INPUT_TYPES } from "../../../shared/page-readout.js";
       if (!viewportOnly || inViewport(el)) {
         const d = describe(el);
 
-        if (d) lines.push(pad(depth) + d);
+        if (d) pushLine(pad(depth) + d);
       }
 
       if (el.shadowRoot) walkChildren(el.shadowRoot, depth + 1);
@@ -338,6 +349,8 @@ import { fullerText, RANGE_INPUT_TYPES } from "../../../shared/page-readout.js";
 
       out += addition;
     }
+
+    if (hitWalkLimit) out += `${out ? "\n" : ""}... [truncated after ${MAX_WALK_ELEMENTS} elements]`;
 
     return out;
   };
