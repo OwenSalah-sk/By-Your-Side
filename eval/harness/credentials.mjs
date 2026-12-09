@@ -5,6 +5,14 @@ import { join } from "node:path";
 const envName = (provider) => `BYS_KEY_${provider.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`;
 
 export function loadCredential(provider) {
+  if (provider === "custom") {
+    const baseUrl = process.env.BYS_CUSTOM_BASE_URL?.trim();
+
+    if (!baseUrl) throw new Error("custom provider requires BYS_CUSTOM_BASE_URL");
+
+    return { type: "api_key", key: (process.env.BYS_CUSTOM_KEY ?? "magpie").trim(), env: { SIDEAGENT_CUSTOM_ENDPOINT: baseUrl } };
+  }
+
   const fromEnv = process.env[envName(provider)];
 
   if (fromEnv) return { type: "api_key", key: fromEnv.trim() };
@@ -47,8 +55,18 @@ const split = (m) => { const i = m.indexOf("/");
 export function storageItemsFor(spec) {
   const { main, fast } = parseModelSpec(spec);
   const a = split(main), b = split(fast);
-  const items = { inproc_model_config: a, inproc_fast_model_config: b };
+  const baseUrl = process.env.BYS_CUSTOM_BASE_URL?.trim();
+  const withBase = (cfg) => (cfg.provider === "custom" ? { ...cfg, baseUrl } : cfg);
+  const items = { inproc_model_config: withBase(a), inproc_fast_model_config: withBase(b) };
   const secrets = [];
+
+  if (a.provider === "custom" || b.provider === "custom") {
+    if (!baseUrl) throw new Error("custom provider requires BYS_CUSTOM_BASE_URL");
+    const customIds = [...new Set([a, b].filter((c) => c.provider === "custom").map((c) => c.modelId))];
+    const contextWindow = Number(process.env.BYS_CUSTOM_CONTEXT ?? 131072);
+    const images = process.env.BYS_CUSTOM_IMAGES !== "0";
+    items.inproc_custom_catalog = { baseUrl, models: customIds.map((id) => ({ id, images, contextWindow })) };
+  }
 
   for (const provider of new Set([a.provider, b.provider])) {
     const cred = loadCredential(provider);
