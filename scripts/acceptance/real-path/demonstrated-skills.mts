@@ -15,6 +15,8 @@ let rearranged = false;
 let ambiguous = false;
 let holdTickets: { waiting: boolean; release: () => void; ready: Promise<void> } | undefined;
 const reviewOnly = process.argv.includes("--review");
+const followup = process.argv.includes("--review-followup");
+const BUSY_TURN = "请在这个页面打开工单列表。";
 const NEW_TURN = "新任务只回复一声收到";
 const NEW_ANSWER = "新任务收到。";
 const site = createServer(async (req, res) => {
@@ -34,6 +36,7 @@ const site = createServer(async (req, res) => {
   const search = '<button id="search" type="submit">筛选</button>';
   const body = url.pathname === "/tickets"
     ? `<form method="get" id="filters"><label>关键词<input id="keyword" type="search" name="keyword"></label><label>队列<select id="queue" name="queue" size="2"><option value="a">队列 A</option><option value="b">队列 B</option></select></label>${search}${ambiguous ? search.replace('id="search"', 'id="other"') : ""}</form>
+       ${followup ? '<button id="archive-example" type="button" onclick="this.hidden=true">归档示例工单</button>' : ""}
        <table id="results"><caption>工单列表</caption><tr><td>${query === "trial" ? "试跑工单 D17" : query === "current" ? "最新工单 D23" : query === "renamed" ? "改名后的工单 D24" : "示范工单 D12"}</td></tr></table>`
     : url.pathname === "/async"
       ? `<label>仅显示未关闭<input id="checkbox" type="checkbox"></label><label>本组<input id="radio" type="radio" name="group"></label>
@@ -42,14 +45,17 @@ const site = createServer(async (req, res) => {
          <script>document.querySelector('#async-queue').addEventListener('change', async (e) => {
            document.querySelector('#results td').textContent = await (await fetch('/queue-result?name=' + e.target.value)).text();
          });</script>`
-      : url.pathname === "/overview" ? '<table id="results"><tr><td>工单概览</td></tr></table>'
-      : url.pathname === "/landing" ? '<a id="overview" href="/overview">打开概览</a>'
+      : url.pathname === "/overview" ? '<table><tr><td>工单概览</td></tr></table>'
+      : url.pathname === "/landing" ? `<a id="overview" href="/overview">打开概览</a>${followup ? '<table><tr><td>源页一</td></tr></table><table><tr><td>源页二</td></tr></table>' : ""}`
       : '<a id="open" href="/tickets">打开工单</a>';
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="zh"><meta charset="utf-8"><title>工单练习</title><main>${rearranged ? '<p style="margin:100px 20px">新版工单页面</p>' : ""}${body}</main>`);
 });
 await new Promise<void>(done => site.listen(0, "127.0.0.1", done));
 let sentToModel = "";
 const model = await startScriptedModel([{
+  match: '"label":"归档示例工单"',
+  steps: [{ text: JSON.stringify({ blocked: true }) }],
+}, {
   match: '"label":"打开工单"',
   steps: [{ text: JSON.stringify({ name: "查工单", purpose: "按关键词筛选工单并读取当前列表", steps: [0, 1, 2, 3, 4] }) }],
 }, {
@@ -58,7 +64,10 @@ const model = await startScriptedModel([{
 }, {
   match: '"label":"打开概览"',
   steps: [{ text: JSON.stringify({ name: "查看工单概览", purpose: "打开工单概览", steps: [0, 1] }) }],
-}, { match: NEW_TURN, steps: [{ text: NEW_ANSWER }] }], undefined, payload => {
+}, { match: NEW_TURN, steps: [{ text: NEW_ANSWER }] }, {
+  match: BUSY_TURN,
+  steps: [{ tool: { name: "click", args: { target: "#open" } } }, { text: "工单列表已打开。" }],
+}], undefined, payload => {
   for (const turn of payload.messages ?? []) {
     if (turn.role === "user" && typeof turn.content === "string" && turn.content.includes('"label":"打开工单"')) sentToModel = turn.content;
   }
@@ -116,10 +125,10 @@ const beginRecording = async () => {
   await clickLabel("示范操作");
   await waitText(panel, ".pskill-sheet .pskill-note", "正在示范");
 };
-const pickResults = async () => {
+const pickResults = async (selector = "#results td") => {
   await clickLabel("点选结果区域");
   await waitText(panel, ".pskill-sheet .pskill-note", "请在网页上点一下");
-  await rp.click(work, "#results td");
+  await rp.click(work, selector);
   await clickLabel("结束示范");
 };
 const review = async () => {
@@ -194,8 +203,8 @@ const review = async () => {
   await go("/landing");
   await beginRecording();
   await rp.click(work, "#overview");
-  await waitText(work, "#results td", "工单概览");
-  await pickResults();
+  await waitText(work, "table td", "工单概览");
+  await pickResults("table td");
   await waitText(panel, ".pskill-sheet ol", "打开概览");
   await clickLabel("试跑");
   await waitText(panel, ".pskill-sheet pre", "工单概览");
@@ -203,12 +212,100 @@ const review = async () => {
   assert.deepEqual(failures, [], "审核回归");
 };
 
+const ready = () => rp.evaluate(panel, '["#conversation-new","#send-btn"].every(s => document.querySelector(s)?.disabled === false)');
+const openOtherPanel = async (path: string) => {
+  const openPanels = new Set((await rp.targets()).filter(target => target.url.includes("/sidepanel.html")).map(target => target.targetId));
+  const url = origin + path;
+  const windowId = Number(await rp.evaluate(panel, `chrome.windows.create({url:${JSON.stringify(url)},focused:false}).then(window => window.id)`));
+  const page = await rp.attach((await until(async () => (await rp.targets()).find(target => target.url === url), 15_000, "第二个窗口")).targetId);
+  const panelUrl = `chrome-extension://${rp.extensionId}/sidepanel.html?window=${windowId}`;
+  await rp.evaluate(panel, `chrome.windows.create({url:${JSON.stringify(panelUrl)},type:"popup",width:480,height:750,focused:false}).then(() => true)`);
+  const otherPanel = await until(async () => (await rp.targets()).find(target => target.url === panelUrl), 15_000, "绑定第二个窗口的扩展面板");
+  panel = await rp.attach(otherPanel.targetId);
+  await rp.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, panel);
+  await until(ready, 30_000, "第二个窗口的面板就绪");
+  assert((await rp.targets()).some(target => openPanels.has(target.targetId)), "第一个窗口的侧栏仍然打开");
+
+  return page;
+};
+
+const reviewFollowup = async () => {
+  const failures: string[] = [];
+  const check = (ok: boolean, label: string) => {
+    console.log(`${ok ? "PASS" : "FAIL"} ${label}`);
+    if (!ok) failures.push(label);
+  };
+  const waitStatus = (...states: string[]) => until(async () => {
+    const status = await text(panel, ".pskill-sheet .pskill-note");
+    if (states.some(state => status.includes(state))) return status;
+  }, 25_000, states.join(" / "));
+
+  stage = "替换控件重新核查";
+  ambiguous = true;
+  await go("/home");
+  await run("blocked", "2 个元素");
+  await rp.click(panel, ".skill-operation-result button.pskill-btn");
+  await waitText(panel, ".pskill-sheet .pskill-note", "请在网页上点一下正确的控件");
+  await rp.click(work, "#archive-example");
+  const repair = await waitStatus("亲自操作", "已更新这一步");
+  check(repair.includes("亲自操作") && await shown(work, "#archive-example"), `归档类替换未进入技能（${repair}）`);
+  await rp.screenshot(panel, join(out, "retarget-review.png"));
+  await clickLabel("关闭");
+  ambiguous = false;
+
+  stage = "跨页结果定位";
+  await go("/landing");
+  await beginRecording();
+  await rp.click(work, "#overview");
+  await waitText(work, "table td", "工单概览");
+  await pickResults("table td");
+  await waitText(panel, ".pskill-sheet ol", "打开概览");
+  await clickLabel("试跑");
+  const acrossPages = await waitStatus("已读到结果", "停下了");
+  check(acrossPages.includes("已读到结果") && (await text(panel, ".pskill-sheet pre")).includes("工单概览"),
+    `跨页时只查目标页的结果表格（${acrossPages}）`);
+  await clickLabel("关闭");
+
+  stage = "其他窗口运行任务时示范";
+  const firstPanel = panel;
+  await openOtherPanel("/home?window=busy");
+  await rp.click(panel, "#conversation-new");
+  await until(ready, 30_000, "第二个窗口的新会话就绪");
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  holdTickets = { waiting: false, release, ready: waiting };
+  try {
+    await rp.focusForTyping(panel, "#input");
+    await rp.typeText(panel, BUSY_TURN);
+    await rp.pressEnter(panel);
+    await until(async () => holdTickets?.waiting, 20_000, "第二个窗口的任务正在打开慢网页");
+
+    panel = firstPanel;
+    await go("/landing");
+    await openManage();
+    await clickLabel("示范操作");
+    const recording = await waitStatus("正在示范", "这个网页正在使用");
+    if (recording.includes("正在示范")) {
+      await rp.click(work, "#overview");
+      await waitText(work, "table td", "工单概览");
+      await pickResults("table td");
+      await waitText(panel, ".pskill-sheet ol", "打开概览");
+    }
+    check(recording.includes("正在示范") && (await text(panel, ".pskill-sheet ol")).includes("打开概览"),
+      `另一个窗口运行任务时，仍能完成示范（${recording}）`);
+    await rp.screenshot(panel, join(out, "independent-recording.png"));
+  } finally {
+    holdTickets?.release();
+    holdTickets = undefined;
+  }
+  assert.deepEqual(failures, [], "新一轮审核回归");
+};
+
 try {
   await go("/home");
   const panelTarget = await rp.openSidePanel();
   panel = await rp.attach(panelTarget);
   await rp.evaluate(panel, `chrome.storage.local.set(${JSON.stringify({ inproc_model_config: { provider: "custom", modelId: "fixture", baseUrl: model.baseUrl }, inproc_fast_model_config: { provider: "custom", modelId: "fixture", baseUrl: model.baseUrl }, "inproc_cred:custom": { type: "api_key", key: "local-fixture" } })})`);
-  const ready = () => rp.evaluate(panel, '["#conversation-new","#send-btn"].every(s => document.querySelector(s)?.disabled === false)');
   await until(ready, 45_000, "会话和按钮就绪");
   await openManage();
   await rp.screenshot(panel, join(out, "before.png"));
@@ -242,7 +339,10 @@ try {
   await clickLabel("保存技能");
   await waitText(panel, ".pskill-sheet", "查工单");
 
-  if (reviewOnly) {
+  if (followup) {
+    await clickLabel("关闭");
+    await reviewFollowup();
+  } else if (reviewOnly) {
     await clickLabel("关闭");
     await review();
   } else {
@@ -289,17 +389,7 @@ try {
     await run("renamed", "改名后的工单 D24");
     stage = "打开第二个窗口";
     const firstUrl = String(await rp.evaluate(work, "location.href"));
-    const openPanels = new Set((await rp.targets()).filter(target => target.url.includes("/sidepanel.html")).map(target => target.targetId));
-    const secondUrl = origin + "/home?window=second";
-    const secondWindow = Number(await rp.evaluate(panel, `chrome.windows.create({url:${JSON.stringify(secondUrl)},focused:false}).then(window => window.id)`));
-    const secondPage = await rp.attach((await until(async () => (await rp.targets()).find(target => target.url === secondUrl), 15_000, "第二个窗口")).targetId);
-    const panelUrl = `chrome-extension://${rp.extensionId}/sidepanel.html?window=${secondWindow}`;
-    await rp.evaluate(panel, `chrome.windows.create({url:${JSON.stringify(panelUrl)},type:"popup",width:480,height:750,focused:false}).then(() => true)`);
-    const secondPanel = await until(async () => (await rp.targets()).find(target => target.url === panelUrl), 15_000, "绑定第二个窗口的扩展面板");
-    panel = await rp.attach(secondPanel.targetId);
-    await rp.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, panel);
-    await until(ready, 30_000, "第二个窗口的面板就绪");
-    assert((await rp.targets()).some(target => openPanels.has(target.targetId)), "第一个窗口的侧栏仍然打开");
+    const secondPage = await openOtherPanel("/home?window=second");
     stage = "运行第二个窗口的技能";
     await run("second", "示范工单 D12");
     assert.equal(await rp.evaluate(work, "location.href"), firstUrl, "第二个窗口运行时原窗口页面保持原状");
