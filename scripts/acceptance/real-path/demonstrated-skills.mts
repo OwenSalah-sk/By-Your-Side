@@ -119,8 +119,13 @@ const openSlash = async () => {
 };
 const openManage = async () => {
   await openSlash();
-  await rp.click(panel, ".pskill-manage-entry");
-  await until(() => shown(panel, ".pskill-sheet"), 12_000, "我的技能");
+  await until(() => rp.evaluate(panel, `(() => {
+    if (document.querySelector(".pskill-sheet")?.getClientRects().length) return true;
+    const entry = document.querySelector(".pskill-manage-entry");
+    if (!entry) return false;
+    entry.click();
+    return !!document.querySelector(".pskill-sheet")?.getClientRects().length;
+  })()`), 12_000, "我的技能");
 };
 const startRun = async (value: string) => {
   await openSlash();
