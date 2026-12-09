@@ -104,7 +104,7 @@
       },
       "document": {
        "type": "string",
-       "description": "Observed translation instance; reject if the page changed."
+       "description": "UUID returned by an earlier page_translation receipt on this page; omit when starting a new translation and never pass a page or source citation ID."
       }
      }
     }

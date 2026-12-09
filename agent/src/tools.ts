@@ -495,7 +495,7 @@ export function createBrowserTools(rpc: ToolRpc, sessionId?: string, takeTab?: (
         mode: Type.Optional(Type.Union([Type.Literal('bilingual'), Type.Literal('translated')])),
         fontSize: Type.Optional(Type.Number({minimum: 10, maximum: 48})),
         fontFamily: Type.Optional(Type.Union([Type.Literal('original'), Type.Literal('songti')])),
-        document: Type.Optional(Type.String({description:'Observed translation instance; reject if the page changed.'})),
+        document: Type.Optional(Type.String({description:'UUID returned by an earlier page_translation receipt on this page; omit when starting a new translation and never pass a page or source citation ID.'})),
       }),
       execute: async (id, params, signal) => {
         let request = params as TranslationRequest;

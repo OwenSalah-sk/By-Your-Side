@@ -10,9 +10,33 @@ export function translationPrompt(style: string): string {
   return style ? `${TRANSLATION_PROMPT}\n\nStyle: ${style}` : TRANSLATION_PROMPT;
 }
 
-export const needsTranslation = (text: string) => /\p{L}/u.test(text);
+function isJsonLiteral(text: string): boolean {
+  const trimmed = text.trim();
 
-const isExemptToken = (text: string) => text.length <= 3 || /^(?:[a-z][\w+.-]*:\/\/|www\.)\S+$/i.test(text) || (!/\s/.test(text) && /[_@/\\.:()[\]{}<>=#$]|\d/.test(text));
+  if (trimmed.length < 2) return false;
+  const first = trimmed[0], last = trimmed.at(-1);
+
+  if (!((first === '{' && last === '}') || (first === '[' && last === ']'))) return false;
+
+  try {
+    const parsed = JSON.parse(trimmed);
+
+    return typeof parsed === 'object' && parsed !== null;
+  } catch { return false; }
+}
+
+export const needsTranslation = (text: string) => /\p{L}/u.test(text) && !isJsonLiteral(text);
+
+const isExemptToken = (text: string) =>
+  text.length <= 3
+  || /^(?:[a-z][\w+.-]*:\/\/|www\.)\S+$/i.test(text)
+  || (!/\s/.test(text) && (/([_@/\\.:()[\]{}<>=#$]|\d)/.test(text) || /[a-z][A-Z]|[A-Z]{2,}[a-z]/.test(text)));
+
+const isShortInlineTerm = (text: string) => {
+  const trimmed = text.trim();
+
+  return trimmed.length <= 32 && trimmed.split(/\s+/).length <= 3 && !/\p{Sentence_Terminal}[\p{Pe}\p{Pf}"']*$/u.test(trimmed);
+};
 
 export function isUntranslatedSentence(source: string, translated: string, language: string): boolean {
   const text = source.trim();
@@ -160,11 +184,11 @@ export function salvageTranslations(text: string, blocks: TranslationBlock[]): M
   return result;
 }
 
-const PAGE_TRANSLATION_INITIAL_CONCURRENCY = 8;
+const PAGE_TRANSLATION_INITIAL_CONCURRENCY = 12;
 
-const PAGE_TRANSLATION_MAX_CONCURRENCY = 24;
+const PAGE_TRANSLATION_MAX_CONCURRENCY = 36;
 
-const PAGE_TRANSLATION_RAMP_STEP = 2;
+const PAGE_TRANSLATION_RAMP_STEP = 4;
 
 const PAGE_TRANSLATION_IDLE_MS = 180_000;
 
@@ -348,7 +372,26 @@ export async function runPageTranslation(
         return;
       }
 
-      const suspect = new Set(blocks.flatMap(b => b.segments).filter(s => needsTranslation(s.text) && looksUntranslated(s.text, translations.find(t => t.id === s.id)?.text ?? '', language)).map(s => s.id));
+      const byId = new Map(translations.map(t => [t.id, t.text]));
+      const suspect = new Set<string>();
+
+      for (const block of blocks) {
+        const blockTranslated = block.segments.length > 1 && block.segments.some(s => {
+          if (!needsTranslation(s.text)) return false;
+          const out = byId.get(s.id) ?? '';
+
+          return out.trim() !== s.text.trim() && !looksUntranslated(s.text, out, language);
+        });
+
+        for (const s of block.segments) {
+          if (!needsTranslation(s.text)) continue;
+          const out = byId.get(s.id) ?? '';
+
+          if (!looksUntranslated(s.text, out, language)) continue;
+          if (blockTranslated && !isUntranslatedSentence(s.text, out, language) && isShortInlineTerm(s.text)) continue;
+          suspect.add(s.id);
+        }
+      }
 
       if (suspect.size && !stop.aborted) {
         const again = blocks.filter(b => b.segments.some(s => suspect.has(s.id)));

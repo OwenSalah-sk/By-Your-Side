@@ -21,7 +21,7 @@ export function translationInPage(command: TranslationCommand): TranslationPageR
   type State = {
     scope?: Scope;
     token: string; url: string; language: string; mode: TranslationMode; fontSize: number | null; fontFamily: TranslationFont;
-    next: number; blocks: Map<HTMLElement, Block>; observer: MutationObserver;
+    next: number; blocks: Map<HTMLElement, Block>; reverted: Map<HTMLElement, number>; observer: MutationObserver;
     restore: () => void; markTimer?: ReturnType<typeof setTimeout>;
   };
 
@@ -31,6 +31,11 @@ export function translationInPage(command: TranslationCommand): TranslationPageR
 
   const world = globalThis as typeof globalThis & {__bysTranslation?: State};
   let state = world.__bysTranslation;
+
+  const original = (element: HTMLElement, node: Text, index: number) => {
+    const segment = state?.blocks.get(element)?.segments[index];
+    return segment?.node === node && node.data === (state?.mode === 'translated' ? segment.translation ?? segment.original : segment.original) ? segment.original : node.data;
+  };
 
   const readParagraphs = (root: HTMLElement = document.body) => {
     const excluded = 'script,style,noscript,textarea,input,select,button,pre,code,svg,canvas,iframe,[contenteditable]:not([contenteditable="false"]),[translate="no"],.notranslate,[data-bys-translation],[hidden],[aria-hidden="true"],[id^="__sideagent"],[id^="sideagent-"]';
@@ -48,7 +53,7 @@ export function translationInPage(command: TranslationCommand): TranslationPageR
       const list = groups.get(element) ?? []; list.push(text); groups.set(element, list);
     }
 
-    for (const [element, nodes] of groups) if (!nodes.some(node => /\p{L}/u.test(node.data))) groups.delete(element);
+    for (const [element, nodes] of groups) if (!nodes.some((node, index) => /\p{L}/u.test(original(element, node, index)))) groups.delete(element);
 
     return groups;
   };
@@ -160,11 +165,6 @@ export function translationInPage(command: TranslationCommand): TranslationPageR
     return {document: state?.token ?? '', language: state?.language ?? '', mode: state?.mode ?? 'bilingual', fontSize: state?.fontSize ?? null, fontFamily: state?.fontFamily ?? 'original', translated: 0, remaining: 0, unsupported: 0, blocks: []};
   }
 
-  const original = (element: HTMLElement, node: Text, index: number) => {
-    const segment = state?.blocks.get(element)?.segments[index];
-    return segment?.node === node && node.data === (state?.mode === 'translated' ? segment.translation ?? segment.original : segment.original) ? segment.original : node.data;
-  };
-
   const paragraphRoot = (element: HTMLElement) => {
     if (element.tagName !== 'P' || element.closest('nav,aside,footer,header,[role="navigation"],[role="complementary"],[role="contentinfo"],[role="banner"]')) return;
     const parent = element.parentElement;
@@ -272,15 +272,19 @@ export function translationInPage(command: TranslationCommand): TranslationPageR
 
   if (!state) {
     if (command.action !== 'begin') throw new Error('当前页面还没有译文，请先翻译页面。');
+    const dropBlock = (owned: State, element: HTMLElement, block: Block) => {
+      if (block.segments.every(s => s.translation !== undefined)) owned.reverted.set(element, (owned.reverted.get(element) ?? 0) + 1);
+      undo(block); owned.blocks.delete(element);
+    };
     state = {
       token: crypto.randomUUID(), url: documentUrl(), language: command.language ?? '简体中文',
       mode: command.mode ?? 'bilingual', fontSize: command.fontSize ?? null, fontFamily: command.fontFamily ?? 'original', next: 0,
-      blocks: new Map(), observer: new MutationObserver(() => {}), restore: () => {},
+      blocks: new Map(), reverted: new Map(), observer: new MutationObserver(() => {}), restore: () => {},
     };
     const owned = state;
     state.restore = () => { clearTimeout(owned.markTimer); owned.observer.disconnect();
 
- for (const b of owned.blocks.values()) undo(b); owned.blocks.clear(); };
+ for (const b of owned.blocks.values()) undo(b); owned.blocks.clear(); owned.reverted.clear(); };
 
     world.__bysTranslation = state;
     state.observer = new MutationObserver(records => {
@@ -297,7 +301,7 @@ export function translationInPage(command: TranslationCommand): TranslationPageR
 
       for (const [element, block] of owned.blocks) {
         if (!element.isConnected || block.segments.some(s => !s.node.isConnected || !element.contains(s.node) || s.node.data !== (owned.mode === 'translated' ? s.translation ?? s.original : s.original)) || (owned.mode === 'bilingual' && !!block.output && !block.output.isConnected)) {
-          undo(block); owned.blocks.delete(element);
+          dropBlock(owned, element, block);
         }
       }
     });
@@ -306,6 +310,7 @@ export function translationInPage(command: TranslationCommand): TranslationPageR
 
   const current = state;
 
+  if (command.action === 'begin') current.reverted.clear();
   const bindScope = () => {
     if (!current.scope) return;
     if (current.scope.url !== location.href) throw new Error('原文对应的网址已变化，未写入译文。');
@@ -428,30 +433,37 @@ export function translationInPage(command: TranslationCommand): TranslationPageR
     }
   }
 
-  const groups = scopedGroups ?? readParagraphs();
-  let unsupported = 0;
+  const syncBlocks = () => {
+    const groups = scopedGroups ?? readParagraphs();
+    let skipped = 0;
 
-  for (const [element, nodes] of groups) {
-    if (!inScope(element)) continue;
-    let block = current.blocks.get(element);
+    for (const [element, nodes] of groups) {
+      if (!inScope(element)) continue;
+      let block = current.blocks.get(element);
 
-    if (block && (block.segments.length !== nodes.length || block.segments.some((s, i) => s.node !== nodes[i] || s.node.data !== (current.mode === 'translated' ? s.translation ?? s.original : s.original)))) {
-      undo(block); current.blocks.delete(element); block = undefined;
+      if (block && (block.segments.length !== nodes.length || block.segments.some((s, i) => s.node !== nodes[i] || s.node.data !== (current.mode === 'translated' ? s.translation ?? s.original : s.original)))) {
+        if (block.segments.every(s => s.translation !== undefined)) current.reverted.set(element, (current.reverted.get(element) ?? 0) + 1);
+        undo(block); current.blocks.delete(element); block = undefined;
+      }
+
+      if (block) continue;
+
+      if (tooLarge(nodes) || (current.reverted.get(element) ?? 0) >= 2) { skipped++; continue; }
+
+      const id = String(++current.next);
+      current.blocks.set(element, {id, element, segments: nodes.map((node, i) => ({id: `${id}:${i}`, node, original: node.data}))});
     }
 
-    if (block) continue;
+    for (const [element, block] of current.blocks) if (inScope(element) && !groups.has(element)) { undo(block); current.blocks.delete(element); }
 
-    if (tooLarge(nodes)) { unsupported++; continue; }
-
-    const id = String(++current.next);
-    current.blocks.set(element, {id, element, segments: nodes.map((node, i) => ({id: `${id}:${i}`, node, original: node.data}))});
-  }
-
-  for (const [element, block] of current.blocks) if (inScope(element) && !groups.has(element)) { undo(block); current.blocks.delete(element); }
+    return skipped;
+  };
+  const unsupported = syncBlocks();
 
   const eligible = [...current.blocks.values()].filter(b => inScope(b.element));
   const pending = eligible.filter(b => !b.segments.every(s => s.translation !== undefined));
-  pending.sort((a, b) => fromViewport(a.element) - fromViewport(b.element));
+  const priority = (b: Block) => { const d = fromViewport(b.element); return d < innerHeight * 2 ? d : b.segments.length > 12 || b.segments.reduce((n, s) => n + s.original.length, 0) > 1000 ? innerHeight * 2 : innerHeight * 2 + d; };
+  pending.sort((a, b) => priority(a) - priority(b));
 
   if (command.action === 'begin' || command.action === 'collect' || command.action === 'apply') {
     if (command.action !== 'apply') for (const block of pending) {
@@ -485,7 +497,7 @@ export function translationInPage(command: TranslationCommand): TranslationPageR
     if (busy.has(block.id)) continue;
     const size = block.segments.reduce((n, s) => n + s.original.length, 0);
 
-    if (blocks.length && (blocks.length >= (command.maxBlocks ?? 8) || chars + size > 3000 || segments + block.segments.length > 24)) break;
+    if (blocks.length && (blocks.length >= (command.maxBlocks ?? 8) || chars + size > 1000 || segments + block.segments.length > 14)) break;
     blocks.push({id: block.id, segments: block.segments.map(s => ({id: s.id, text: s.original}))});
     chars += size; segments += block.segments.length;
   }

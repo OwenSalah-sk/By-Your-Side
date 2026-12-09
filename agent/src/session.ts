@@ -1601,8 +1601,11 @@ return;}
     this.requestStartedAt = Date.now();
     this.goalLedger.beginRequest(context ?? null);
     this.prefetchPageTranslation(finalText, context);
+    const skipObservation = !images.length && !pages?.length && !!context && typeof context.tabId === "number" && !isRestrictedPage(context.url) && this.isDirectWholePageTranslation(finalText, context);
     const [observation, openTabs, mentioned, savedOpen] = await Promise.all([
-      this.readUserPageForPrompt(context, "task"),
+      skipObservation
+        ? (this.runTrace.record("pre_observation", { phase: "task", tabId: context.tabId, ms: 0, chars: 0, mainText: 0, tree: 0, repeat: false, omitted: "whole_page_translation" }), Promise.resolve(null))
+        : this.readUserPageForPrompt(context, "task"),
       this.readOpenTabsForPrompt(context),
       this.mentionedPagesText(pages, context),
       this.openSavedPages(context, preparationEpoch, () => preparationEpoch === this.controlEpoch && preparationRun === this.deliveryRunId() && !this.hold.isHeld()),
@@ -2135,16 +2138,19 @@ return;}
     pending.catch(() => { if (this.translationIntent?.result === pending) this.translationIntent = null; });
   }
 
+  private isDirectWholePageTranslation(text: string, context: PageContext | undefined): boolean {
+    const request = this.activeGoal;
+    // WHY: Attachments, steering and prior voice turns can narrow the scope of an otherwise whole-page command.
+    return !!request && !context?.selection?.text && WHOLE_PAGE_TRANSLATION.test(request.trim()) && text === withPageContext(request, context);
+  }
+
   private prefetchPageTranslation(text: string, context: PageContext | undefined): void {
     this.dropTranslationPrefetch();
     this.warmTranslationIntent(context);
     const tabId = context?.tabId;
     const model = this.translationModel();
 
-    const request = this.activeGoal;
-    if (!this.rpc || !model || typeof tabId !== "number" || context?.selection?.text || !request || !WHOLE_PAGE_TRANSLATION.test(request.trim())) return;
-    // WHY: Attachments, steering and prior voice turns can narrow the scope of an otherwise whole-page command.
-    if (text !== withPageContext(request, context)) return;
+    if (!this.rpc || !model || typeof tabId !== "number" || !this.isDirectWholePageTranslation(text, context)) return;
     const language = "简体中文";
     const abort = new AbortController();
     this.translationPrefetch = abort;
