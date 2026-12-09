@@ -19,6 +19,7 @@ import { BROWSE_ON_KEY, isBrowseOn } from "../shared/browse-habits.js";
 import { isMiniAppsOn, MINI_APPS_KEY } from "../shared/mini-apps.js";
 import { CONNECTOR_ENABLE_MESSAGE, CONNECTOR_ENABLED_KEY, type ConnectorEnableReply } from "../../../shared/connector.js";
 import { isVoiceDiagnosticsOn, VOICE_DIAGNOSTICS_KEY } from "../shared/voice-diagnostics.js";
+import { PTT_LAB_KEY, VOICE_CHAT_LAB_KEY, isLabOn } from "../shared/voice-labs.js";
 import { plainError } from "../../../shared/user-facing.js";
 import { CONTINUATION_KEY } from '../../../shared/task-continuation.js';
 import { EDGE_ENTRY_KEY, isEdgeEntryOff } from "../shared/edge-entry.js";
@@ -1515,6 +1516,11 @@ async function reloadSettings(): Promise<void> {
   $<HTMLInputElement>("mini-apps").checked = isMiniAppsOn(stored[MINI_APPS_KEY]);
   void chrome.permissions.contains({ permissions: ["nativeMessaging"] }).then(granted => { $<HTMLInputElement>("connector").checked = granted && stored[CONNECTOR_ENABLED_KEY] === true; }, () => {});
   $<HTMLInputElement>("voice-diagnostics").checked = isVoiceDiagnosticsOn(stored[VOICE_DIAGNOSTICS_KEY]);
+  for (const [id, key] of voiceLabs) {
+    const on = isLabOn(stored[key]);
+    $<HTMLInputElement>(`lab-${id}`).checked = on;
+    showLabDetail(id, on);
+  }
   $<HTMLInputElement>("continuous-delegation").checked = stored[CONTINUATION_KEY] === true;
   openThreads.checked = stored[OPEN_THREADS_KEY] !== false;
   attentionCues.checked = isCuesOn(stored[ATTENTION_CUES_KEY]);
@@ -1831,6 +1837,12 @@ $("translation-style-save").addEventListener("click", () => {
   void translationDraft.save({ id: "custom", text });
 });
 
+const voiceLabs = [["voice-chat", VOICE_CHAT_LAB_KEY], ["ptt", PTT_LAB_KEY]] as const;
+
+function showLabDetail(id: string, on: boolean): void {
+  document.querySelector<HTMLElement>(`[data-lab-detail="${id}"]`)!.hidden = !on;
+}
+
 function bindToggle(input: HTMLInputElement, key: string, onSaved?: (on: boolean) => void): void {
   input.addEventListener("change", () => {
     const enabled = input.checked;
@@ -1909,6 +1921,7 @@ $<HTMLInputElement>("connector").addEventListener("change", event => {
 
 bindToggle($<HTMLInputElement>("mini-apps"), MINI_APPS_KEY);
 bindToggle($<HTMLInputElement>("voice-diagnostics"), VOICE_DIAGNOSTICS_KEY);
+for (const [id, key] of voiceLabs) bindToggle($<HTMLInputElement>(`lab-${id}`), key, on => showLabDetail(id, on));
 bindToggle($<HTMLInputElement>('continuous-delegation'), CONTINUATION_KEY);
 bindToggle(openThreads, OPEN_THREADS_KEY);
 bindToggle(attentionCues, ATTENTION_CUES_KEY);
@@ -1959,7 +1972,7 @@ bindToggle(speakToggle, PTT_SPEAK_RESULT, renderSpeechState);
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && ANTIGRAVITY_CATALOG_KEY in changes) { void reload(); return; }
-  if (area === "local" && Object.keys(changes).some((k) => k === CODEX_CATALOG_KEY || k === CUSTOM_CATALOG_KEY || k === INPROC_CONFIG_KEY || k === INPROC_FAST_CONFIG_KEY || k === INPROC_BACKUP_CONFIG_KEY || k === INPROC_VOICE_KEY || k === INPROC_VOICE_MODEL_KEY || k === PTT_SPEECH_KEY || k === PTT_SPEAK_RESULT || k === STEP_VOICE_STORAGE_KEY || k === VOICE_PERSONA_STORAGE_KEY || k === SELECTION_BAR_KEY || k === READING_ALOUD_KEY || k === NUDGE_KEY || k === OPEN_THREADS_KEY || k === ATTENTION_CUES_KEY || k === ORB_STYLE_STORAGE_KEY || k === BROWSE_ON_KEY || k === MINI_APPS_KEY || k === TRANSLATION_STYLE_KEY || k === EDGE_ENTRY_KEY || k.startsWith(CONNECTION_PREFIX) || k.startsWith(INPROC_CREDENTIAL_PREFIX))) void reload();
+  if (area === "local" && Object.keys(changes).some((k) => k === CODEX_CATALOG_KEY || k === CUSTOM_CATALOG_KEY || k === INPROC_CONFIG_KEY || k === INPROC_FAST_CONFIG_KEY || k === INPROC_BACKUP_CONFIG_KEY || k === INPROC_VOICE_KEY || k === INPROC_VOICE_MODEL_KEY || k === PTT_SPEECH_KEY || k === PTT_SPEAK_RESULT || k === STEP_VOICE_STORAGE_KEY || k === VOICE_PERSONA_STORAGE_KEY || k === VOICE_CHAT_LAB_KEY || k === PTT_LAB_KEY || k === SELECTION_BAR_KEY || k === READING_ALOUD_KEY || k === NUDGE_KEY || k === OPEN_THREADS_KEY || k === ATTENTION_CUES_KEY || k === ORB_STYLE_STORAGE_KEY || k === BROWSE_ON_KEY || k === MINI_APPS_KEY || k === TRANSLATION_STYLE_KEY || k === EDGE_ENTRY_KEY || k.startsWith(CONNECTION_PREFIX) || k.startsWith(INPROC_CREDENTIAL_PREFIX))) void reload();
 });
 
 const autoConnect = new URLSearchParams(location.search).get("connect");

@@ -111,6 +111,7 @@ import { bindMotionIcon } from "./motion-icon.js";
 import { mountDottedGlow } from "./dotted-glow.js";
 import { skillResultText } from "../shared/skill-result.js";
 import { isVoiceDiagnosticsOn, VOICE_DIAGNOSTICS_KEY } from "../shared/voice-diagnostics.js";
+import { VOICE_CHAT_LAB_KEY, isLabOn } from "../shared/voice-labs.js";
 
 syncColorTone();
 syncColorScheme();
@@ -4698,9 +4699,15 @@ function showVoiceDiagnosticsEntry(on: boolean): void {
 }
 
 showVoiceDiagnosticsEntry(false);
-void chrome.storage.local.get(VOICE_DIAGNOSTICS_KEY).then(stored => showVoiceDiagnosticsEntry(isVoiceDiagnosticsOn(stored[VOICE_DIAGNOSTICS_KEY])));
+const showVoiceChat = (on: boolean) => app.classList.toggle('voice-chat-on', on);
+void chrome.storage.local.get([VOICE_DIAGNOSTICS_KEY, VOICE_CHAT_LAB_KEY]).then(stored => {
+  showVoiceDiagnosticsEntry(isVoiceDiagnosticsOn(stored[VOICE_DIAGNOSTICS_KEY]));
+  showVoiceChat(isLabOn(stored[VOICE_CHAT_LAB_KEY]));
+});
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && VOICE_DIAGNOSTICS_KEY in changes) showVoiceDiagnosticsEntry(isVoiceDiagnosticsOn(changes[VOICE_DIAGNOSTICS_KEY]!.newValue));
+  if (area !== 'local') return;
+  if (VOICE_DIAGNOSTICS_KEY in changes) showVoiceDiagnosticsEntry(isVoiceDiagnosticsOn(changes[VOICE_DIAGNOSTICS_KEY]!.newValue));
+  if (VOICE_CHAT_LAB_KEY in changes) showVoiceChat(isLabOn(changes[VOICE_CHAT_LAB_KEY]!.newValue));
 });
 
 attachBtn.addEventListener('click', () => {

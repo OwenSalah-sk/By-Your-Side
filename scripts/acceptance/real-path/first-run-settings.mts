@@ -32,7 +32,9 @@ try {
   await rp.click(page, '[data-settings-page="models"]');
   await until(async () => await rp.evaluate(page, `document.querySelector('#main-model-picker').textContent.includes('step-3.7-flash')`) || undefined, 5000, '主模型同步');
   assert.equal(await rp.evaluate(page, `document.querySelector('#main-pick').checkVisibility()`), false);
-  await rp.click(page, '[data-settings-page="voice"]');
+  await rp.click(page, '[data-settings-page="labs"]');
+  await rp.click(page, '#lab-voice-chat');
+  await until(async () => await rp.evaluate(page, `!document.querySelector('[data-lab-detail="voice-chat"]').hidden`) || undefined, 5000, '打开语音对话后展开细项');
   const note = await rp.evaluate(page, `document.querySelector('#voice-key-note').textContent + document.querySelector('#voice-model-state').textContent`);
   assert.match(note, /阶跃星辰模型的密钥/);
   assert.doesNotMatch(note, /要先有阶跃星辰密钥/);

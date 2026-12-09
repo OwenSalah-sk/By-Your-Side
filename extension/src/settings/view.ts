@@ -71,65 +71,6 @@ export function renderSettings(): void {
     </div>
   </section>
     </div>
-    <div class="settings-panel" data-settings-panel="voice" hidden>
-  ${readingVoiceView}
-  ${dictationSettingsView}
-  <section class="sx" aria-labelledby="voice-title">
-    <div class="sx-head">
-      <h2 id="voice-title">语音对话</h2>
-      <p class="sx-sub">用声音和助手交谈。语音会发给所选服务商，按账号或套餐规则使用。先选语音模型，下面的密钥和音色跟着它变。<span id="voice-key-note"></span></p>
-    </div>
-    <div class="surface rows">
-      <div class="row stack">
-        <span class="row-main"><span id="voice-model-title" class="row-title">语音模型</span><span id="voice-model-state" class="row-desc"></span></span>
-        <div id="voice-model-list" class="radio-rows" role="radiogroup" aria-labelledby="voice-model-title"></div>
-      </div>
-      <div id="voice-key-row" class="row">
-        <span class="row-main"><span class="row-title">阶跃星辰密钥（语音用）</span><span id="voice-state" class="row-desc"></span></span>
-        <span class="row-ctl inline">
-          <input id="voice-key" class="d-input" type="password" autocomplete="off" spellcheck="false" aria-label="阶跃星辰密钥（语音用）" />
-          <button id="voice-save" type="button" class="btn">保存</button>
-          <button id="voice-clear" type="button" class="btn btn-quiet" hidden>清除</button>
-        </span>
-      </div>
-      <div class="row stack">
-        <span class="row-main"><span id="timbre-title" class="row-title">音色</span><span id="timbre-desc" class="row-desc"></span></span>
-        <div id="timbre-list" class="radio-rows" role="radiogroup" aria-labelledby="timbre-title"></div>
-      </div>
-      <div class="row stack">
-        <span class="row-main"><span id="persona-title" class="row-title">语音风格</span><span class="row-desc">只改语气和措辞，下次语音对话生效。</span></span>
-        <div id="persona-list" class="radio-rows" role="radiogroup" aria-labelledby="persona-title"></div>
-        <div id="persona-custom" class="persona-custom" hidden>
-          <textarea id="persona-text" class="d-input" rows="3" maxlength="${CUSTOM_PERSONA_MAX_CHARS}" placeholder="用几句话描述你想要的语气和措辞，比如：说话干脆，带点幽默"></textarea>
-          <div class="d-actions">
-            <span id="persona-count" class="d-hint"></span>
-            <span class="grow"></span>
-            <button id="persona-save" type="button" class="btn btn-primary">保存</button>
-          </div>
-        </div>
-      </div>
-    </div>
-    <p id="persona-status" class="settings-status" role="status" aria-live="polite"></p>
-  </section>
-  <section class="sx" aria-labelledby="speech-title">
-    <div class="sx-head">
-      <h2 id="speech-title">朗读结果</h2>
-      <p class="sx-sub">按住说话交代的事做完后，念给你听。朗读文字发给 MiniMax，按订阅规则使用。和上面的语音对话无关。</p>
-    </div>
-    <div class="surface rows">
-      <div class="row">
-        <span class="row-main"><span class="row-title">MiniMax 订阅密钥</span><span id="speech-state" class="row-desc"></span></span>
-        <span class="row-ctl inline">
-          <input id="speech-key" class="d-input" type="password" autocomplete="off" spellcheck="false" aria-label="MiniMax 订阅密钥" />
-          <button id="speech-save" type="button" class="btn">保存</button>
-          <button id="speech-clear" type="button" class="btn btn-quiet" hidden>清除</button>
-        </span>
-      </div>
-      ${toggleRow("ptt-speak", "念出按住说话的结果", '念回答的第一句和「留给你的」。要用 MiniMax 订阅密钥（sk-cp- 开头）。<span id="ptt-speak-state"></span>')}
-    </div>
-    <p id="speech-status" class="settings-status settings-sr-only" role="status" aria-live="polite"></p>
-  </section>
-    </div>
     <div class="settings-panel" data-settings-panel="appearance" hidden>
   <section class="sx" aria-labelledby="reading-appearance-title"><div class="sx-head"><h2 id="reading-appearance-title">阅读与界面</h2></div><div id="settings-reading-inline"></div></section>
   <section class="sx" aria-labelledby="appearance-title"><div class="sx-head"><h2 id="appearance-title">光球</h2><p class="sx-sub">侧栏首屏和语音里的光球。点一下就换。</p></div><div class="surface rows">
@@ -144,7 +85,6 @@ export function renderSettings(): void {
     <div class="sx-head"><h2 id="selection-title">划词</h2></div>
     <div class="surface rows">
       ${toggleRow("selection-bar", "选中文字后显示工具条", `<span id="ask-shortcut-note">关掉后右键「问 By Your Side」仍然可用。</span>已打开的页面立即生效。`)}
-      ${toggleRow("reading-aloud", "在划词工具条和回答卡里显示朗读", "默认关闭。开启后才会出现朗读；用浏览器自带的声音，只在本页出声。")}
       ${toggleRow("nudge", "主动建议", "可以帮忙时，在页面右下角显示建议。")}
     </div>
     <details class="settings-detail"><summary>主动建议会读取什么？</summary><p>如果助手能帮上忙，就在页面右下角显示一张小卡。点小卡，侧栏就开始做。每次判断会把当前页面和最近页面的摘录发给快速模型，没设快速模型时发给主模型。同一个页面只判断一次。</p></details>
@@ -182,6 +122,7 @@ export function renderSettings(): void {
       ${toggleRow("attention-cues", "任务状态提示音", "你没在看开着侧栏的窗口时，任务做完响一声；要你确认或动手时响另一声。")}
     </div>
   </section>
+  ${dictationSettingsView}
     </div>
     <div class="settings-panel" data-settings-panel="labs" hidden>
   <section class="sx" aria-labelledby="labs-title">
@@ -190,11 +131,79 @@ export function renderSettings(): void {
       ${toggleRow("mini-apps", "回答里的可操作界面", "地图、图表、清单、计算器等，助手按问题选择，可以直接操作。")}
       ${toggleRow("continuous-delegation", "持续关注网页", "交代一次，等待页面结果后自动筛选和标注。仅限原页面和约定期限，需保持浏览器打开。")}
       ${toggleRow("connector", "让 Claude Code、Codex 派任务", "在电脑上装好连接程序后，它们可以把任务交给 By Your Side 在这个浏览器里做。任务出现在侧栏，发送和付款照样等你确认。")}
-      ${toggleRow("voice-diagnostics", "语音诊断", "排查语音问题时打开。打开后，输入框“+”菜单里会多一项“语音诊断”。")}
     </div>
     <details class="settings-detail"><summary>这些界面可以访问什么？</summary><p>界面在侧栏的沙箱里运行，不能联网，碰不到你的登录。地图底图来自 Esri，配图来自维基百科，由侧栏代取，这两家能看到地图位置和配图的搜索词。小程序需要时能读当前视频的字幕，也能在你点击时让视频跳转，其他网页内容都碰不到。只有你点界面里的按钮时，才会把内容发给助手或打开网页。你改过的东西重开侧栏还在。做界面比写文字慢几秒。</p></details>
     <p id="labs-status" class="settings-status settings-sr-only" role="status" aria-live="polite"></p>
   </section>
+  <section class="sx" aria-labelledby="voice-labs-title">
+    <div class="sx-head"><h2 id="voice-labs-title">语音（还在做）</h2><p class="sx-sub">这些语音功能还没做完，默认关闭。打开后在下面设置。</p></div>
+    <div class="surface rows">
+      ${toggleRow("lab-voice-chat", "语音对话", "用声音和助手实时交谈。打开后，侧栏输入框旁会出现语音按钮。")}
+      ${toggleRow("lab-ptt", "读网页时用声音提问", "在网页上按住一个键说话提问，做完可以念给你听。")}
+      ${toggleRow("reading-aloud", "在划词工具条和回答卡里显示朗读", "默认关闭。开启后才会出现朗读；用浏览器自带的声音，只在本页出声。")}
+      ${toggleRow("voice-diagnostics", "语音诊断", "排查语音问题时打开。打开后，输入框“+”菜单里会多一项“语音诊断”。")}
+    </div>
+  </section>
+  <div class="lab-detail" data-lab-detail="voice-chat" hidden>
+  <section class="sx" aria-labelledby="voice-title">
+    <div class="sx-head">
+      <h2 id="voice-title">语音对话</h2>
+      <p class="sx-sub">用声音和助手交谈。语音会发给所选服务商，按账号或套餐规则使用。先选语音模型，下面的密钥和音色跟着它变。<span id="voice-key-note"></span></p>
+    </div>
+    <div class="surface rows">
+      <div class="row stack">
+        <span class="row-main"><span id="voice-model-title" class="row-title">语音模型</span><span id="voice-model-state" class="row-desc"></span></span>
+        <div id="voice-model-list" class="radio-rows" role="radiogroup" aria-labelledby="voice-model-title"></div>
+      </div>
+      <div id="voice-key-row" class="row">
+        <span class="row-main"><span class="row-title">阶跃星辰密钥（语音用）</span><span id="voice-state" class="row-desc"></span></span>
+        <span class="row-ctl inline">
+          <input id="voice-key" class="d-input" type="password" autocomplete="off" spellcheck="false" aria-label="阶跃星辰密钥（语音用）" />
+          <button id="voice-save" type="button" class="btn">保存</button>
+          <button id="voice-clear" type="button" class="btn btn-quiet" hidden>清除</button>
+        </span>
+      </div>
+      <div class="row stack">
+        <span class="row-main"><span id="timbre-title" class="row-title">音色</span><span id="timbre-desc" class="row-desc"></span></span>
+        <div id="timbre-list" class="radio-rows" role="radiogroup" aria-labelledby="timbre-title"></div>
+      </div>
+      <div class="row stack">
+        <span class="row-main"><span id="persona-title" class="row-title">语音风格</span><span class="row-desc">只改语气和措辞，下次语音对话生效。</span></span>
+        <div id="persona-list" class="radio-rows" role="radiogroup" aria-labelledby="persona-title"></div>
+        <div id="persona-custom" class="persona-custom" hidden>
+          <textarea id="persona-text" class="d-input" rows="3" maxlength="${CUSTOM_PERSONA_MAX_CHARS}" placeholder="用几句话描述你想要的语气和措辞，比如：说话干脆，带点幽默"></textarea>
+          <div class="d-actions">
+            <span id="persona-count" class="d-hint"></span>
+            <span class="grow"></span>
+            <button id="persona-save" type="button" class="btn btn-primary">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p id="persona-status" class="settings-status" role="status" aria-live="polite"></p>
+  </section>
+  </div>
+  <div class="lab-detail" data-lab-detail="ptt" hidden>
+  ${readingVoiceView}
+  <section class="sx" aria-labelledby="speech-title">
+    <div class="sx-head">
+      <h2 id="speech-title">朗读结果</h2>
+      <p class="sx-sub">按住说话交代的事做完后，念给你听。朗读文字发给 MiniMax，按订阅规则使用。和上面的语音对话无关。</p>
+    </div>
+    <div class="surface rows">
+      <div class="row">
+        <span class="row-main"><span class="row-title">MiniMax 订阅密钥</span><span id="speech-state" class="row-desc"></span></span>
+        <span class="row-ctl inline">
+          <input id="speech-key" class="d-input" type="password" autocomplete="off" spellcheck="false" aria-label="MiniMax 订阅密钥" />
+          <button id="speech-save" type="button" class="btn">保存</button>
+          <button id="speech-clear" type="button" class="btn btn-quiet" hidden>清除</button>
+        </span>
+      </div>
+      ${toggleRow("ptt-speak", "念出按住说话的结果", '念回答的第一句和「留给你的」。要用 MiniMax 订阅密钥（sk-cp- 开头）。<span id="ptt-speak-state"></span>')}
+    </div>
+    <p id="speech-status" class="settings-status settings-sr-only" role="status" aria-live="polite"></p>
+  </section>
+  </div>
     </div>
     <div class="settings-panel" data-settings-panel="data" hidden>
   <section class="sx" aria-labelledby="habits-title">

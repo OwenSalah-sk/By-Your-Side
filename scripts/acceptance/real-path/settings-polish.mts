@@ -40,7 +40,7 @@ const dialogBox = () => rp.evaluate(page, `(() => {
 try {
   const { targetId } = await rp.cdp.send('Target.createTarget', { url: `chrome-extension://${rp.extensionId}/settings.html#voice` });
   page = await rp.attach(targetId);
-  await until(async () => await rp.evaluate(page, `!!document.querySelector('[data-settings-panel="voice"]') && !document.querySelector('[data-settings-panel="voice"]').hidden`) || undefined, 15000, '设置页就绪');
+  await until(async () => await rp.evaluate(page, `!!document.querySelector('[data-settings-panel="labs"]') && !document.querySelector('[data-settings-panel="labs"]').hidden`) || undefined, 15000, '设置页就绪');
 
   await rp.evaluate(page, `scrollTo(0, document.scrollingElement.scrollHeight)`);
   await click('[data-settings-page="models"]');
@@ -55,8 +55,8 @@ try {
   await click('#selection-bar');
   await until(async () => await rp.evaluate(page, `!document.querySelector('#selection-bar').disabled`) || undefined, 5000, '第一个开关保存完成');
   const afterOne = await translationTop();
-  await click('#reading-aloud');
-  await until(async () => await rp.evaluate(page, `!document.querySelector('#reading-aloud').disabled`) || undefined, 5000, '第二个开关保存完成');
+  await click('#nudge');
+  await until(async () => await rp.evaluate(page, `!document.querySelector('#nudge').disabled`) || undefined, 5000, '第二个开关保存完成');
   const afterTwo = await translationTop();
   evidence.toggleLayout = { beforeTop, afterOne, afterTwo, sharedStatusExists: await rp.evaluate(page, `!!document.querySelector('#selection-status')`) };
   assert.equal(afterOne, beforeTop, '第一个开关不顶动下一节');
