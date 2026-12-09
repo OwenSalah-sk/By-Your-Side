@@ -225,7 +225,7 @@ interface BrowserToolExecution {
   assertCall?: (name: string, params: Record<string, unknown>, toolCallId?: string) => void;
   onStep?: (step: ProgramStep) => void;
   beforeCopy?: () => Promise<PreparedCopy>;
-  beforePageTranslation?: (request: TranslationRequest, toolCallId: string, signal?: AbortSignal) => Promise<{ beforeDispatch: () => void; paragraphs?: number[] }>;
+  beforePageTranslation?: (request: TranslationRequest, toolCallId: string, signal?: AbortSignal) => Promise<{ beforeDispatch: () => void; paragraphs?: number[]; concurrency?: number }>;
   files?: () => ArtifactStore | undefined;
   attachments?: () => readonly Attachment[];
   downloadAttachment?: (input: { id: string; name: string; mimeType: string; dataBase64: string }) => Promise<FileAttachment>;
@@ -499,17 +499,19 @@ export function createBrowserTools(rpc: ToolRpc, sessionId?: string, takeTab?: (
       }),
       execute: async (id, params, signal) => {
         let request = params as TranslationRequest;
+        let concurrency: number | undefined;
         if (request.action === 'translate') {
           if (!scope || !execution?.beforePageTranslation) throw new Error('本会话无法核对网页翻译授权，未改动页面。');
           request = rpc.resolvePageParams('page_translation', params, sid) as unknown as TranslationRequest;
           const authorized = await execution.beforePageTranslation(request, id, signal);
           scope.beforeDispatch = authorized.beforeDispatch;
+          concurrency = authorized.concurrency;
           if (request.scope) request = { ...request, scope: { url: request.scope.url, quotes: request.scope.quotes, ...(authorized.paragraphs ? { paragraphs: authorized.paragraphs } : {}) } };
         }
         const result = await runPageTranslation(request,
           async command => await call('page_translation', {...command}) as TranslationReceipt,
           translateBatch ?? (async () => { throw new Error('当前会话的翻译模型不可用。'); }), signal ?? new AbortController().signal,
-          {settle: async command => { await rpc.call('page_translation', {...command}, 5_000, sid); }});
+          {...(concurrency !== undefined ? { concurrency } : {}), settle: async command => { await rpc.call('page_translation', {...command}, 5_000, sid); }});
 
         return textResult(pageTranslationReceiptText(request.action, result), result);
       },

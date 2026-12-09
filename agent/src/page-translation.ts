@@ -53,6 +53,69 @@ export function restoreTranslationWhitespace(translations: TranslationSegment[],
   }));
 }
 
+export async function translateWithMemory(
+  blocks: TranslationBlock[],
+  signal: AbortSignal,
+  deps: {
+    lookup: (block: TranslationBlock) => Promise<string[] | null> | undefined;
+    isUsable: (block: TranslationBlock, texts: string[]) => boolean;
+    translate: (blocks: TranslationBlock[]) => Promise<TranslationSegment[]>;
+    onRemembered?: (blocks: number, waitedMs: number) => void;
+    now?: () => number;
+  },
+): Promise<TranslationSegment[]> {
+  const unknownNow: TranslationBlock[] = [];
+  const pendingKnown: Array<{ block: TranslationBlock; promise: Promise<string[] | null> }> = [];
+
+  for (const block of blocks) {
+    const known = deps.lookup(block);
+    if (known) pendingKnown.push({ block, promise: known });
+    else unknownNow.push(block);
+  }
+
+  if (!pendingKnown.length) return deps.translate(blocks);
+
+  const now = deps.now ?? Date.now;
+  const startedAt = now();
+  const uncached = unknownNow.length ? deps.translate(unknownNow) : Promise.resolve<TranslationSegment[]>([]);
+  let uncachedFailed = false;
+  let uncachedError: unknown;
+  const uncachedSettled = uncached.catch(error => { uncachedFailed = true; uncachedError = error; return null; });
+
+  let onAbort: (() => void) | undefined;
+  const texts = await Promise.race([
+    Promise.all(pendingKnown.map(item => item.promise)),
+    new Promise<never>((_, reject) => {
+      if (signal.aborted) { reject(signal.reason); return; }
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+    }),
+  ]).finally(() => { if (onAbort) signal.removeEventListener('abort', onAbort); });
+
+  const fromMemory: TranslationSegment[] = [];
+  const fallbackMissing: TranslationBlock[] = [];
+  let rememberedCount = 0;
+
+  pendingKnown.forEach(({ block }, i) => {
+    const got = texts[i];
+    if (got && deps.isUsable(block, got)) {
+      rememberedCount++;
+      for (let j = 0; j < block.segments.length; j++) fromMemory.push({ id: block.segments[j]!.id, text: got[j]! });
+    } else {
+      fallbackMissing.push(block);
+    }
+  });
+
+  if (rememberedCount) deps.onRemembered?.(rememberedCount, now() - startedAt);
+  if (uncachedFailed) throw uncachedError;
+
+  const fallback = fallbackMissing.length ? deps.translate(fallbackMissing) : Promise.resolve<TranslationSegment[]>([]);
+  const [fromUncached, fromFallback] = await Promise.all([uncachedSettled, fallback]);
+  if (fromUncached === null) throw uncachedError;
+
+  return [...fromMemory, ...fromUncached, ...fromFallback];
+}
+
 export function salvageTranslations(text: string, blocks: TranslationBlock[]): Map<string, string> {
   const expected = new Set(blocks.flatMap(b => b.segments.map(s => s.id)));
   const found = new Map<string, string>(), repeated = new Set<string>();
@@ -93,7 +156,11 @@ export function salvageTranslations(text: string, blocks: TranslationBlock[]): M
   return result;
 }
 
-const PAGE_TRANSLATION_CONCURRENCY = 8;
+const PAGE_TRANSLATION_INITIAL_CONCURRENCY = 8;
+
+const PAGE_TRANSLATION_MAX_CONCURRENCY = 24;
+
+const PAGE_TRANSLATION_RAMP_STEP = 2;
 
 const PAGE_TRANSLATION_IDLE_MS = 180_000;
 
@@ -101,13 +168,76 @@ const PAGE_TRANSLATION_MAX_MS = 900_000;
 
 const PAGE_TRANSLATION_FIRST_BATCH_BLOCKS = 2;
 
+const PAGE_TRANSLATION_FIRST_SCREEN_BATCHES = 4;
+
 const RESUME_GRACE_MS = 15_000;
 
 const MAX_SPLIT_DEPTH = 2;
 
 interface PageTranslationOptions {
   concurrency?: number; idleMs?: number; maxMs?: number;
+  now?: () => number;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   settle?: (command: TranslationCommand) => Promise<void>;
+}
+
+class ConcurrencyWindow {
+  width: number;
+  private ceiling: number;
+  private throttles = 0;
+  private epoch = 0;
+  private waveEpoch = -1;
+  private waveLaunched = 0;
+  private waveRejected = 0;
+  cooldownUntil = 0;
+
+  constructor(explicit: number | undefined) {
+    if (explicit !== undefined) {
+      const cap = Math.min(PAGE_TRANSLATION_MAX_CONCURRENCY, Math.max(1, Math.floor(explicit)));
+      this.width = cap;
+      this.ceiling = cap;
+    } else {
+      this.width = PAGE_TRANSLATION_INITIAL_CONCURRENCY;
+      this.ceiling = PAGE_TRANSLATION_MAX_CONCURRENCY;
+    }
+  }
+
+  launchEpoch(): number {
+    return this.epoch;
+  }
+
+  onProgress(now: number): void {
+    this.throttles = 0;
+    if (this.width < this.ceiling && now >= this.cooldownUntil) {
+      this.width = Math.min(this.ceiling, this.width + PAGE_TRANSLATION_RAMP_STEP);
+    }
+  }
+
+  onThrottle(launchEpoch: number, activeInFlight: number, now: number): boolean {
+    if (launchEpoch < this.epoch) {
+      if (launchEpoch === this.waveEpoch) {
+        this.waveRejected++;
+        this.ceiling = Math.max(1, Math.min(this.ceiling, this.waveLaunched - this.waveRejected));
+        this.width = Math.min(this.width, this.ceiling);
+      }
+
+      return false;
+    }
+
+    this.throttles++;
+
+    if (this.throttles > MAX_THROTTLES) return true;
+
+    this.waveEpoch = launchEpoch;
+    this.epoch++;
+    this.waveLaunched = Math.max(1, activeInFlight);
+    this.waveRejected = 1;
+    this.ceiling = Math.max(1, Math.min(this.ceiling, Math.floor(this.width / 2), this.waveLaunched - 1));
+    this.width = Math.min(this.width, this.ceiling);
+    this.cooldownUntil = Math.max(this.cooldownUntil, now + Math.min(8000, 1000 * 2 ** (this.throttles - 1)));
+
+    return false;
+  }
 }
 
 const stoppedFor = (error: Error, reason: string) => 'stopReason' in error && error.stopReason === reason;
@@ -145,7 +275,9 @@ export async function runPageTranslation(
   options: PageTranslationOptions = {},
 ): Promise<TranslationReceipt> {
   if (request.action !== 'translate') return call({...request, action: request.action});
-  let width = Math.min(8, Math.max(1, Math.floor(options.concurrency ?? PAGE_TRANSLATION_CONCURRENCY)));
+  const now = options.now ?? Date.now;
+  const wait = options.sleep ?? pause;
+  const window = new ConcurrencyWindow(options.concurrency);
   const watchdog = new AbortController();
   const stop = AbortSignal.any([signal, watchdog.signal]);
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -164,7 +296,7 @@ export async function runPageTranslation(
     let latest = await call({...request, action: 'begin'});
     const target = {tabId: latest.tabId, document: latest.document};
     settle = {...target, action: 'settle'};
-    let stalledBatches = 0, started = 0, acknowledgedWrite = false, halt = false, throttles = 0, cooldownUntil = 0;
+    let stalledBatches = 0, started = 0, acknowledgedWrite = false, halt = false;
     let failure = null as {error: Error | undefined; model: boolean} | null;
     const inFlight = new Map<number, {ids: string[]; done: Promise<number>}>();
     const misses = new Map<string, number>();
@@ -240,31 +372,25 @@ export async function runPageTranslation(
       const progressed = receipt.applied !== undefined ? receipt.applied > 0 : receipt.translated > before.translated || receipt.remaining < before.remaining;
       stalledBatches = progressed ? 0 : stalledBatches + 1;
 
-      if (progressed) { arm(); throttles = 0; }
+      if (progressed) { arm(); window.onProgress(now()); }
 
       if (stalledBatches >= 3) halt = true;
     };
 
     const fail = (error: Error | undefined, model: boolean) => { failure ??= {error, model}; halt = true; };
 
-    const throttled = (reason: Error) => {
-      throttles++;
-
-      if (throttles > MAX_THROTTLES) {
+    const throttled = (reason: Error, launchEpoch: number) => {
+      if (window.onThrottle(launchEpoch, inFlight.size, now())) {
         fail(Object.assign(new Error('模型服务商一直以「同时请求太多」拒绝，已停止。'), {cause: reason}), true);
-
-        return;
       }
-
-      width = Math.max(1, Math.min(width - 1, inFlight.size - 1));
-      cooldownUntil = Math.max(cooldownUntil, Date.now() + Math.min(8000, 1000 * 2 ** (throttles - 1)));
     };
 
     for (;;) {
-      while (!halt && !stop.aborted && inFlight.size < width) {
-        if (Date.now() < cooldownUntil) {
+      while (!halt && !stop.aborted && inFlight.size < window.width) {
+        const currentTime = now();
+        if (currentTime < window.cooldownUntil) {
           if (inFlight.size) break;
-          await pause(cooldownUntil - Date.now(), stop);
+          await wait(window.cooldownUntil - currentTime, stop);
           continue;
         }
 
@@ -278,7 +404,7 @@ export async function runPageTranslation(
 
           if (skip.size) request.exclude = [...skip];
 
-          if (started < width) request.maxBlocks = PAGE_TRANSLATION_FIRST_BATCH_BLOCKS;
+          if (started < Math.min(window.width, PAGE_TRANSLATION_FIRST_SCREEN_BATCHES)) request.maxBlocks = PAGE_TRANSLATION_FIRST_BATCH_BLOCKS;
           collected = await call(request);
         } catch (error) { fail(error instanceof Error ? error : new Error(String(error)), false); break; }
 
@@ -291,11 +417,12 @@ export async function runPageTranslation(
         }
 
         const batch = ++started;
+        const launchEpoch = window.launchEpoch();
 
         const done = runBatch(fresh, collected.language, collected, {batch, depth: 0, retry: false})
           .catch(error => {
             if (error instanceof Throttled) {
-              throttled(error.reason);
+              throttled(error.reason, launchEpoch);
 
               return;
             }
