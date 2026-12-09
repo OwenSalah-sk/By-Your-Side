@@ -1,7 +1,10 @@
+import type { DemonstratedStep, DemonstrationGuards } from "../../../shared/demonstrated-skill.js";
+
 type ParsedTarget =
   | { kind: "ref"; n: number }
   | { kind: "css"; sel: string }
   | { kind: "loc"; sel: string }
+  | { kind: "demonstration"; sel: string }
   | { kind: "xpath"; sel: string }
   | { kind: "text"; sel: string }
   | { kind: "role"; role: string; name: string; nameMatch: "exact" | "substring" }
@@ -42,6 +45,8 @@ export function parseTarget(raw: unknown): ParsedTarget | null {
 
     return { kind: "ref", n };
   }
+
+  if (s.startsWith("loc=demonstration:")) return { kind: "demonstration", sel: s.slice("loc=demonstration:".length) };
 
   if (s.startsWith(LOC_ROLE)) {
     return parseRoleLocator(s.slice(LOC_ROLE.length));
@@ -93,7 +98,7 @@ export function resolveArgs(parsed: Exclude<ParsedTarget, { kind: "ref" }>): { k
   return { kind: parsed.kind, selector: parsed.sel };
 }
 
-export function resolveTargetSelector(kind: string, selector: string): Element {
+export function resolveTargetSelector(kind: string, selector: string, guards?: DemonstrationGuards): Element {
   const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
   const lower = (value: string) => normalize(value).toLowerCase();
 
@@ -235,7 +240,7 @@ export function resolveTargetSelector(kind: string, selector: string): Element {
     return pickUnique(frameHits, label);
   }
 
-  function accessibleName(el: Element): string {
+  function accessibleName(el: Element, excludeControl = false): string {
     const aria = el.getAttribute("aria-label");
 
     if (aria && normalize(aria)) return normalize(aria);
@@ -254,7 +259,13 @@ export function resolveTargetSelector(kind: string, selector: string): Element {
     const html = el as HTMLElement & { labels?: NodeListOf<HTMLLabelElement> };
 
     if (html.labels && html.labels.length) {
-      const text = Array.prototype.map.call(html.labels, (lab: HTMLLabelElement) => lab.textContent ?? "").join(" ");
+      const text = Array.from(html.labels, lab => {
+        if (!excludeControl || !lab.contains(el)) return lab.textContent ?? "";
+        const copy = lab.cloneNode(true) as HTMLLabelElement;
+        for (const control of copy.querySelectorAll("input, select, textarea, button")) control.remove();
+
+        return copy.textContent ?? "";
+      }).join(" ");
 
       if (normalize(text as string)) return normalize(text as string);
     }
@@ -387,6 +398,61 @@ export function resolveTargetSelector(kind: string, selector: string): Element {
       "loc=href:" + wanted,
     );
   }
+
+  function resolveDemonstration(): Element {
+    const { site, step } = JSON.parse(selector) as { site: string; step: DemonstratedStep };
+    const { action, path, target } = step;
+    if (location.origin !== site || location.pathname !== path) throw new Error("网页已离开这一步的起始位置。");
+    const areas = target.area ? document.querySelectorAll("#" + CSS.escape(target.area)) : null;
+    const scope = areas ? (areas.length === 1 ? areas[0] : undefined) : document;
+    const labelOf = (el: Element) => accessibleName(el, true) || normalize(el.getAttribute("placeholder") || el.getAttribute("name") || "");
+    const matches = Array.from(scope?.getElementsByTagName(target.tag) ?? [])
+      .filter(el => isVisible(el) && (action === "read" || labelOf(el) === target.label))
+      .filter(el => !target.attribute || el.getAttribute(target.attribute.key) === target.attribute.value);
+    if (matches.length !== 1) throw new Error(matches.length
+      ? `DEMONSTRATION_TARGET: 找到 ${matches.length} 个元素，无法确定「${target.label}」。`
+      : `DEMONSTRATION_TARGET: 未找到「${target.label}」。`);
+    const el = matches[0]!;
+    if (action === "read") return el;
+
+    // WHY: 表单内的同名控件（如 <input name="action|method|target|getAttribute">）会覆盖 DOM 属性，必须经原型读取原始属性防止跨站提交绕过。
+    const attr = (node: Element, name: string) => Element.prototype.getAttribute.call(node, name);
+    const form = el instanceof HTMLInputElement || el instanceof HTMLButtonElement || el instanceof HTMLSelectElement ? el.form : null;
+    const formMethod = (form ? attr(form, "method") || "get" : "get").trim().toLowerCase();
+    const formAction = form ? attr(form, "action") ?? "" : "";
+    const formTarget = (form ? attr(form, "target") || "" : "").trim().toLowerCase();
+    const field = [attr(el, "autocomplete"), attr(el, "id"), attr(el, "name"), attr(el, "placeholder"), attr(el, "aria-label"), target.label].join(" ");
+    const privateField = !guards?.sensitiveField || new RegExp(guards.sensitiveField, "i").test(field);
+    if (action === "fill" || action === "select") {
+      const searchInput = el instanceof HTMLInputElement && ["search", "text", "date", "number", "month", "week"].includes(el.type);
+      const choice = action === "select" ? el instanceof HTMLSelectElement && !el.multiple : searchInput;
+      const formUnsafe = !!form && (formMethod !== "get" || new URL(formAction, document.baseURI).origin !== site);
+      if (!choice || privateField || formUnsafe) throw new Error("这一步需要你在网页上亲自填写或选择。");
+
+      return el;
+    }
+
+    if (!guards?.unsafeClick || new RegExp(guards.unsafeClick, "i").test(target.label)) {
+      throw new Error("DEMONSTRATION_UNSAFE: 这一步需要你亲自操作，不能加入技能。");
+    }
+    const defaultWindow = (document.querySelector("base[target]")?.getAttribute("target") || "_self").trim().toLowerCase();
+    if (el instanceof HTMLAnchorElement) {
+      const next = new URL(el.href);
+      if (el.hasAttribute("download") || next.origin !== site || ((attr(el, "target") || defaultWindow).trim().toLowerCase()) !== "_self") throw new Error("这一步会离开示范网页或下载文件，请手动打开。");
+    }
+    const submitter = (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) && el.type === "submit";
+    if (submitter && form) {
+      const rawFormAction = attr(el, "formaction")?.trim();
+      const effectiveMethod = (attr(el, "formmethod") || formMethod).trim().toLowerCase();
+      const effectiveAction = rawFormAction || formAction;
+      const effectiveTarget = (attr(el, "formtarget") || formTarget || defaultWindow).trim().toLowerCase();
+      if (effectiveMethod !== "get" || new URL(effectiveAction, document.baseURI).origin !== site || effectiveTarget !== "_self") throw new Error("这一步会提交页面修改，请由你亲自操作。");
+    }
+
+    return el;
+  }
+
+  if (kind === "demonstration") return resolveDemonstration();
 
   if (kind === "role") {
     let spec: { role: string; name: string; nameMatch: "exact" | "substring" };

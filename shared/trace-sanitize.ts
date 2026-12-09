@@ -2,7 +2,7 @@ const SECRET_KEY = /^(?:password|passwd|pwd|secret|token|access[_-]?token|refres
 
 const SENSITIVE_TARGET = /password|passwd|pwd|secret|token|api[_-]?key|密码|口令/i;
 
-export const SENSITIVE_FIELD_NAME = /password|passwd|pwd|\b(?:otp|pin|ssn)\b|one-time|(?:verification|security|sms) ?code|验证码|校验码|动态码|密码|口令|cvv|cvc|card ?number|卡号|安全码|身份证|银行卡/i;
+export const SENSITIVE_FIELD_NAME = /password|passcode|passwd|pwd|credential|(?<![a-z])(?:otp|pin|ssn|csc)(?![a-z])|\bcc-|one-time|(?:verification|security|sms)[ _-]?code|(?:credit|debit)[ _-]?card|card[ _-]?number|验证码|校验码|动态码|密码|口令|cvv|cvc|卡号|安全码|身份证|银行卡/i;
 
 const MAX_TEXT = 64_000;
 export const GOAL_CHECK_FORMAT_SUFFIX = "\n\nYour previous reply could not be used. Reply with ONLY the JSON object described above: no other text, no markdown fences, no questions.";

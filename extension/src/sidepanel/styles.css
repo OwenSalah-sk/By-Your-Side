@@ -2143,6 +2143,9 @@ details.run-steps.done .chip.error { background: transparent; }
 #confirm-dock { margin: 0 0 var(--s-2); }
 #confirm-dock[hidden] { display: none; }
 #confirm-dock .send-confirm { margin: 0; }
+/* WHY: #app 的 container-type 与 .composer-dock-wrap 的 z-index 会把 #confirm-dock 压在 .pskill-sheet 下方，试跑触发确认时必须放开层级以免确认卡不可见。 */
+#app:has(.pskill-sheet:not([hidden])) .composer-dock-wrap:has(#confirm-dock:not([hidden])) { z-index: auto; }
+#app:has(.pskill-sheet:not([hidden])) #confirm-dock:not([hidden]) { position: fixed; left: var(--s-3); right: var(--s-3); bottom: var(--s-3); z-index: 70; margin: 0; max-height: calc(100vh - 2 * var(--s-3)); overflow-y: auto; }
 .send-confirm { margin:0 0 var(--s-4); padding:var(--s-4); border:1px solid var(--glass-border); border-radius:var(--r); background:var(--content-bg); font-size:var(--fs-ui); line-height:1.6; color:var(--text-primary); box-shadow: var(--glass-shadow); }
 .send-confirm:is([data-state=done],[data-state=ended]) { padding:0; border:0; background:transparent; box-shadow:none; }
 .send-confirm-line { margin:0; color:var(--text-tertiary); font-size:var(--fs-meta); }
@@ -2799,6 +2802,7 @@ details.run-steps.done .run-body > details.thinking.narration > pre { color: var
 .pskill-btn:hover { background: var(--content-subtle); }
 .pskill-btn.primary { background: var(--text-primary); border-color: var(--text-primary); color: var(--content-bg); }
 .pskill-btn.danger { color: var(--err); }
+.pskill-btn:disabled { opacity: .5; cursor: default; }
 .pskill-shade { position: fixed; inset: 0; z-index: 60; border: 0; background: rgba(20, 20, 19, .18); }
 .pskill-sheet { position: fixed; left: 10px; right: 10px; bottom: 10px; max-height: 80vh; overflow-y: auto; z-index: 61; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--glass-surface-elevated); border: 1px solid var(--glass-border); border-radius: var(--r); box-shadow: var(--popover-shadow); }
 .pskill-sheet-head { display: flex; align-items: center; justify-content: space-between; }

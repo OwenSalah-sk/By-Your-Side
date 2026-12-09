@@ -1,3 +1,5 @@
+import { isDemonstrationLabel } from "../../shared/demonstrated-skill.js";
+import { runDemonstration } from "./demonstrated-skills.js";
 import { Value } from "typebox/value";
 import { isHostPageProbe } from "../../shared/effect-policy.js";
 import { redactCredentialText } from "../../shared/untrusted.js";
@@ -23,7 +25,8 @@ import { ProgramAssertError, runBrowserProgram, type ProgramStep } from "./brows
 const MAX_OPERATIONS = 100;
 const MAX_OFFERED_PER_SITE = 10;
 
-type Draft = Pick<LearnedOperation, "site" | "name" | "purpose" | "inputSchema" | "outputSchema" | "code" | "sourceRunId">;
+type CommonDraft = Pick<LearnedOperation, "site" | "name" | "purpose" | "inputSchema" | "outputSchema" | "sourceRunId">;
+type Draft = CommonDraft & ({ code: string } | Pick<Extract<LearnedOperation, { effect: "demonstrated" }>, "demonstration">);
 
 interface Stored {
   operations: LearnedOperation[];
@@ -46,7 +49,7 @@ export class LearnedOperationStore {
     if (!site) return [];
 
     return (await this.list())
-      .filter(operation => operation.site === site)
+      .filter(operation => operation.effect === "read" && operation.site === site)
       .sort((a, b) => b.lastVerifiedAt - a.lastVerifiedAt)
       .slice(0, MAX_OFFERED_PER_SITE);
   }
@@ -55,23 +58,48 @@ export class LearnedOperationStore {
     return this.doc.exclusive(async () => {
       const stored = await this.load();
       if (stored.readOnly) throw new Error("保存的做法存在看不懂的内容；为保护原数据，没有覆盖它。");
-      const duplicate = stored.operations.find(operation => operation.site === draft.site && operation.code === draft.code);
+      const duplicate = "code" in draft && stored.operations.find(operation => operation.site === draft.site && operation.effect === "read" && operation.code === draft.code);
       if (duplicate) return duplicate;
       if (stored.operations.some(operation => operation.site === draft.site && operation.name === draft.name)) throw new Error("这个网站已经有同名做法；换一个名称再保存。");
       if (stored.operations.length >= MAX_OPERATIONS) throw new Error("保存的做法已达到 100 条；先删除不再使用的做法。");
       const now = Date.now();
-      const operation: LearnedOperation = {
-        format: 1,
+      const base = {
+        format: 1 as const,
         id: crypto.randomUUID(),
-        effect: "read",
-        ...draft,
         createdAt: now,
         lastVerifiedAt: now,
         stats: { successes: 0, failures: 0 },
       };
+      const operation: LearnedOperation = "code" in draft ? { ...base, ...draft, effect: "read" } : { ...base, ...draft, effect: "demonstrated" };
       await this.doc.write(JSON.stringify({ format: 1, operations: [...stored.operations, operation] }) + "\n", commitGuard);
 
       return operation;
+    });
+  }
+
+  async rename(id: string, name: string): Promise<void> {
+    const next = name.trim();
+    if (!isDemonstrationLabel(next, 80) || looksSecret(next)) throw new Error("请给技能起一个 1–80 字的名称。");
+    await this.doc.exclusive(async () => {
+      const stored = await this.load();
+      if (stored.readOnly) throw new Error("已保存的技能无法读取。");
+      const item = stored.operations.find(operation => operation.id === id);
+      if (!item) throw new Error("这个技能已删除。");
+      if (item.name === next) return;
+      if (stored.operations.some(operation => operation.id !== id && operation.site === item.site && operation.name === next)) throw new Error("这个网站已有同名技能。");
+      const operations = stored.operations.map(operation => operation.id === id ? { ...operation, name: next } : operation);
+      await this.doc.write(JSON.stringify({ format: 1, operations }) + "\n");
+    });
+  }
+
+  async repair(id: string, source: string, draft: Extract<Draft, { demonstration: unknown }>): Promise<void> {
+    await this.doc.exclusive(async () => {
+      const stored = await this.load();
+      if (stored.readOnly) throw new Error("已保存的技能无法读取。");
+      const item = stored.operations.find(operation => operation.id === id);
+      if (!item || item.effect !== "demonstrated" || item.sourceRunId !== source || item.site !== draft.site) throw new Error("技能已经变化，请重新打开后再试。");
+      const operations = stored.operations.map(operation => operation.id === id ? { ...item, ...draft, name: item.name, lastVerifiedAt: Date.now() } : operation);
+      await this.doc.write(JSON.stringify({ format: 1, operations }) + "\n");
     });
   }
 
@@ -227,6 +255,7 @@ class LearnedOperationError extends Error {
 
 export interface LearnedOperationRuntime {
   id?: string;
+  tabId?: number;
   signal?: AbortSignal;
   onStep?(step: ProgramStep): void;
   call(name: ToolName, params: JsonObject, stepId?: string, origin?: "readonly-poll"): Promise<unknown>;
@@ -251,6 +280,7 @@ export async function runLearnedOperation(
   try {
     if (!schemaMatches(operation.inputSchema, rawInput) || !isJsonObject(rawInput)) return fail("invalid_input", "输入不符合这个做法的参数契约。");
     const input = rawInput;
+    if (operation.effect === "demonstrated") return runDemonstration(operation.id, operation.demonstration, input, runtime);
     let startTab = boundTab(await runtime.call("list_tabs", {}));
     if (!startTab) {
       const active = await runtime.call("get_active_tab", {});

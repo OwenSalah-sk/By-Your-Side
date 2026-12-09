@@ -1,9 +1,10 @@
+import { openDemonstration } from "./demonstration.js";
 import { Zap, createElement as icon } from "lucide";
 import type { SkillOperationSummary } from "../../../shared/protocol.js";
-import { deleteSkillOperation, knownSkillOperations, onSkillOperationsChange, refreshSkillOperations, skillOperationsFor } from "./skill-operations.js";
+import { deleteSkillOperation, knownSkillOperations, onSkillOperationsChange, refreshSkillOperations, renameSkillOperation, skillOperationsFor } from "./skill-operations.js";
 import { targetWindowId } from "./target-window.js";
 import { onSkillPackagesChange, removeSkillPackageConfig, saveSkillPackageConfig, skillPackageConfig } from "./skill-packages.js";
-import type { JsonObject, JsonSchema } from "../../../shared/learned-operations.js";
+import { schemaMatches, type JsonObject, type JsonSchema } from "../../../shared/learned-operations.js";
 import type { SavedTool } from "../../../shared/saved-tools.js";
 import { allSavedTools, onSavedToolsChange, removeTool, savedToolsFor } from "./saved-tools.js";
 
@@ -89,12 +90,12 @@ interface OperationField {
   read: () => unknown;
 }
 
-function appendOperationFields(form: HTMLElement, schema: JsonSchema, values: JsonObject): OperationField[] {
+function appendOperationFields(form: HTMLElement, schema: JsonSchema, values: JsonObject, inputs: SkillOperationSummary["inputs"] = []): OperationField[] {
   const properties = schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties)
     ? Object.entries(schema.properties as Record<string, JsonSchema>) : [];
   return properties.map(([name, fieldSchema]) => {
     const wrap = el("label", "pskill-field");
-    wrap.append(el("span", undefined, name));
+    wrap.append(el("span", undefined, inputs.find(field => field.key === name)?.label ?? name));
     const initial = values[name];
     const type = Array.isArray(fieldSchema.type) ? "json" : fieldSchema.type;
     let input: HTMLInputElement | HTMLTextAreaElement;
@@ -126,11 +127,6 @@ function appendOperationFields(form: HTMLElement, schema: JsonSchema, values: Js
   });
 }
 
-function operationInputComplete(schema: JsonSchema, input: JsonObject): boolean {
-  const required = Array.isArray(schema.required) ? schema.required.filter((key): key is string => typeof key === "string") : [];
-  return required.every(key => input[key] !== undefined);
-}
-
 interface SlashSkillsOptions {
   composerEl: HTMLElement;
   inputEl: HTMLTextAreaElement;
@@ -147,6 +143,7 @@ interface SlashSkills {
   handleKeydown: (event: KeyboardEvent) => boolean;
   decorateUserMessage: (bubble: HTMLElement, text: string) => void;
   saveFromText: (text: string) => void;
+  repairOperation: (id: string, index: number) => void;
 }
 
 export function mountSlashSkills({ composerEl, inputEl, run, runOperation, openTool, verifiedRequest }: SlashSkillsOptions): SlashSkills {
@@ -328,7 +325,7 @@ export function mountSlashSkills({ composerEl, inputEl, run, runOperation, openT
 
   function startOperation(operation: SkillOperationSummary): void {
     const configured = skillPackageConfig(operation.id)?.input ?? {};
-    if (operationInputComplete(operation.inputSchema, configured)) {
+    if (schemaMatches(operation.inputSchema, configured)) {
       setInput("");
       runOperation(operation, configured);
       inputEl.focus({ preventScroll: true });
@@ -342,7 +339,7 @@ export function mountSlashSkills({ composerEl, inputEl, run, runOperation, openT
     const title = el("div", "pskill-clarify-title");
     title.append(icon(Zap), document.createTextNode(` ${operation.name}`));
     card.append(title);
-    const fields = appendOperationFields(card, operation.inputSchema, configured);
+    const fields = appendOperationFields(card, operation.inputSchema, configured, operation.inputs);
     const error = el("p", "pskill-error");
     error.hidden = true;
     card.append(error);
@@ -436,10 +433,14 @@ export function mountSlashSkills({ composerEl, inputEl, run, runOperation, openT
   manage.setAttribute("role", "dialog");
   manage.setAttribute("aria-label", "我的技能");
   manage.hidden = true;
-  document.body.append(shade, manage);
+  (document.getElementById("app") ?? document.body).append(shade, manage);
   let editing = false;
 
+  let closeDemonstration: (() => void) | undefined;
+
   function closeManage(): void {
+    closeDemonstration?.();
+    closeDemonstration = undefined;
     manage.hidden = true;
     shade.hidden = true;
     editing = false;
@@ -548,11 +549,29 @@ export function mountSlashSkills({ composerEl, inputEl, run, runOperation, openT
 
     if (!skills.length && !knownSkillOperations().length && !allSavedTools().length) list.append(el("div", "pskill-empty", "还没有技能。也可以在发过的消息上点「存成技能」。"));
     manage.append(list);
-    const add = el("button", "pskill-btn primary", "新建技能");
+    const add = el("button", "pskill-btn", "新建技能");
     add.type = "button";
     add.addEventListener("click", () => renderEditor(null));
-    manage.append(add);
+    const demonstrate = el("button", "pskill-btn primary", "示范操作");
+    demonstrate.type = "button";
+    demonstrate.addEventListener("click", () => showDemonstration());
+    const actions = el("div", "pskill-actions");
+    actions.append(demonstrate, add);
+    manage.append(actions);
     (manage.querySelector<HTMLButtonElement>(".pskill-row .pskill-btn") ?? add).focus({ preventScroll: true });
+  }
+
+  function showDemonstration(repair?: { id: string; index: number }): void {
+    editing = true;
+    manage.hidden = false;
+    shade.hidden = false;
+    closeDemonstration?.();
+    closeDemonstration = openDemonstration(manage, sheetHead(repair ? "修正网页操作" : "示范操作"), () => {
+      closeDemonstration?.();
+      closeDemonstration = undefined;
+      refreshSkillOperations();
+      renderManageList();
+    }, repair);
   }
 
   function renderOperationConfig(operation: SkillOperationSummary): void {
@@ -562,6 +581,13 @@ export function mountSlashSkills({ composerEl, inputEl, run, runOperation, openT
     const form = el("form", "pskill-form");
     form.dataset.packageForm = "";
     const current = skillPackageConfig(operation.id);
+    const nameLabel = el("label", "pskill-field", "技能名称");
+    const name = el("input");
+    name.value = operation.name;
+    name.required = true;
+    name.maxLength = 80;
+    nameLabel.append(name);
+    form.append(nameLabel);
     const toggle = (label: string, checked: boolean, attribute: string): HTMLInputElement => {
       const input = el("input");
       input.type = "checkbox";
@@ -575,7 +601,7 @@ export function mountSlashSkills({ composerEl, inputEl, run, runOperation, openT
     const slash = toggle(`在 / 菜单显示「${operation.name}」`, current?.slash ?? true, "packageSlash");
     const page = toggle("在网页上显示按钮", current?.pageButton ?? false, "packagePage");
     form.append(el("p", "pskill-note", "默认参数"));
-    const fields = appendOperationFields(form, operation.inputSchema, current?.input ?? {});
+    const fields = appendOperationFields(form, operation.inputSchema, current?.input ?? {}, operation.inputs);
     const error = el("p", "pskill-error");
     error.hidden = true;
     form.append(error);
@@ -592,11 +618,19 @@ export function mountSlashSkills({ composerEl, inputEl, run, runOperation, openT
       saveButton.disabled = true;
       try {
         const input = Object.fromEntries(fields.map(field => [field.name, field.read()]));
-        void saveSkillPackageConfig(operation, { slash: slash.checked, pageButton: page.checked, input }).then(renderManageList).catch((cause: unknown) => {
+        const nameError = (cause: unknown) => {
           saveButton.disabled = false;
           error.textContent = cause instanceof Error ? cause.message : String(cause);
           error.hidden = false;
-        });
+        };
+        const next = name.value.trim();
+        const saveConfig = (renameError?: string): void => {
+          if (renameError) { nameError(renameError); return; }
+          void saveSkillPackageConfig({ ...operation, name: next }, { slash: slash.checked, pageButton: page.checked, input }).then(renderManageList).catch(nameError);
+        };
+        if (!next) nameError("请输入技能名称。");
+        else if (next !== operation.name) renameSkillOperation(operation.id, next, saveConfig);
+        else saveConfig();
       } catch {
         saveButton.disabled = false;
         error.textContent = "参数里的 JSON 格式不正确。";
@@ -767,5 +801,5 @@ export function mountSlashSkills({ composerEl, inputEl, run, runOperation, openT
     ];
   }
 
-  return { pageActions, handleKeydown, decorateUserMessage, saveFromText: saveFromMessage };
+  return { repairOperation: (id, index) => showDemonstration({ id, index }), pageActions, handleKeydown, decorateUserMessage, saveFromText: saveFromMessage };
 }

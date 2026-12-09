@@ -1,3 +1,4 @@
+import { isDemonstrationLabel, isDemonstrationPlan, isDemonstratedStep, isWebDemonstration, type DemonstrationInput, type DemonstrationPlan, type DemonstratedStep, type WebDemonstration } from "./demonstrated-skill.js";
 import { isReadingClientMessage, isReadingEvent, isReadingKindResult, isReadingRouteResult, isReadingTranscript, type ReadingClientMessage, type ReadingEvent, type ReadingKindResult, type ReadingRouteResult, type ReadingTranscript } from "./reading.js";
 import { isNudgeClientMessage, isNudgeResult, type NudgeClientMessage, type NudgeResult } from "./nudge.js";
 import { isBrowseHabitClientMessage, isBrowseHabitResult, type BrowseHabitClientMessage, type BrowseHabitResult } from "./browse-habits.js";
@@ -278,6 +279,14 @@ export type ClientMessage = ConversationEnvelope & (
   | { type: "task_history_restore"; requestId: string; task: TaskHistoryEntry }
   | { type: "skill_operations_list"; requestId: string }
   | { type: "skill_operation_delete"; requestId: string; id: string }
+  | { type: "skill_operation_rename"; requestId: string; id: string; name: string }
+  | ({ type: "skill_demonstration"; requestId: string } & (
+      | { action: "learn"; demonstration: WebDemonstration; tabId: number }
+      | { action: "edit"; id: string; tabId: number }
+      | { action: "retarget"; draftId: string; index: number; step: DemonstratedStep }
+      | { action: "trial"; draftId: string; input: JsonObject }
+      | { action: "save"; draftId: string; name: string }
+    ))
   | { type: "skill_operation_run"; requestId: string; id: string; input: JsonObject; tabId?: number }
   | { type: "site_note_delete"; requestId: string; host: string; text: string; runId: string }
   | { type: "site_note_list"; requestId: string }
@@ -372,6 +381,7 @@ export type ServerMessage = ConversationEnvelope & {epochs?:Record<string,number
   | { type: "memory_result"; requestId: string; action: "list" | "update" | "forget" | "restore" | "ask" | "site" | "unforget"; ok: boolean; entries?: MemoryEntry[]; entry?: MemoryEntry; deletedId?: string; error?: string;  rev?: number; alreadySaved?: true;  askClosed?: true }
   | { type: "task_history_result"; requestId: string; ok: boolean; tasks?: TaskHistoryEntry[]; error?: string }
   | { type: "skill_operations_result"; requestId: string; ok: boolean; operations?: SkillOperationSummary[]; error?: string }
+  | { type: "skill_demonstration_result"; requestId: string; draftId?: string; plan?: DemonstrationPlan; result?: LearnedOperationResult; saved?: true; error?: string }
   | { type: "skill_operation_run_result"; requestId: string; ok: boolean; result?: LearnedOperationResult; error?: string }
   | { type: "site_note_delete_result"; requestId: string; ok: boolean; error?: string }
   | { type: "site_note_list_result"; requestId: string; ok: boolean; notes?: Array<{ host: string; text: string; runId: string }>; error?: string }
@@ -763,13 +773,14 @@ export interface GuideStepResult {
   after?: string;
 }
 
-export interface SkillOperationSummary { id: string; name: string; purpose: string; site: string; inputSchema: JsonSchema }
+export interface SkillOperationSummary { id: string; name: string; purpose: string; site: string; inputSchema: JsonSchema; inputs?: DemonstrationInput[] }
 
 function isSkillOperationSummary(value: unknown): value is SkillOperationSummary {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
 
-  return validMemoryId(item.id) && isShortText(item.name) && isShortText(item.purpose) && isShortText(item.site) && isJsonSchema(item.inputSchema, true);
+  return validMemoryId(item.id) && isShortText(item.name) && isShortText(item.purpose) && isShortText(item.site) && isJsonSchema(item.inputSchema, true)
+    && (item.inputs === undefined || Array.isArray(item.inputs) && item.inputs.length <= 24 && item.inputs.every(field => isJsonObject(field) && typeof field.key === "string" && /^p[0-9]+$/.test(field.key) && isDemonstrationLabel(field.label)));
 }
 
 function isShortText(value: unknown): value is string {
@@ -867,6 +878,16 @@ const CLIENT_CHECKS: { [T in ClientMessage["type"]]?: (msg: ClientOf<T>) => bool
   skill_operations_list: (msg) => validRequestId(msg.requestId),
   site_note_delete: (msg) => validRequestId(msg.requestId) && typeof msg.host === "string" && normalizeMemoryHostname(msg.host) === msg.host && typeof msg.text === "string" && msg.text.length > 0 && msg.text.length <= 200 && typeof msg.runId === "string" && msg.runId.length > 0 && msg.runId.length <= 200,
   site_note_list: (msg) => validRequestId(msg.requestId),
+  skill_operation_rename: msg => validRequestId(msg.requestId) && validMemoryId(msg.id) && isDemonstrationLabel(msg.name, 80),
+  skill_demonstration: msg => {
+    if (!validRequestId(msg.requestId)) return false;
+    if (msg.action === "learn") return isWebDemonstration(msg.demonstration) && Number.isSafeInteger(msg.tabId) && msg.tabId >= 0;
+    if (msg.action === "edit") return validMemoryId(msg.id) && Number.isSafeInteger(msg.tabId) && msg.tabId >= 0;
+    if (msg.action === "retarget") return validMemoryId(msg.draftId) && Number.isSafeInteger(msg.index) && msg.index >= 0 && isDemonstratedStep(msg.step);
+    if (msg.action === "trial") return validMemoryId(msg.draftId) && isJsonObject(msg.input) && JSON.stringify(msg.input).length <= 16_384;
+
+    return msg.action === "save" && validMemoryId(msg.draftId) && isDemonstrationLabel(msg.name, 80);
+  },
   skill_operation_delete: (msg) => validRequestId(msg.requestId) && validMemoryId(msg.id),
   skill_operation_run: (msg) => validRequestId(msg.requestId) && validMemoryId(msg.id) && isJsonObject(msg.input) && JSON.stringify(msg.input).length <= 16_384
     && (msg.tabId === undefined || (Number.isSafeInteger(msg.tabId) && msg.tabId >= 0)),
@@ -1066,6 +1087,12 @@ const SERVER_CHECKS: { [T in ServerMessage["type"]]?: (msg: ServerOf<T>) => bool
   model_key_test_result: (msg) => validRequestId(msg.requestId) && typeof msg.ok === "boolean" && (msg.ms === undefined || Number.isFinite(msg.ms)) && (msg.reason === undefined || isShortText(msg.reason)) && (msg.detail === undefined || isShortText(msg.detail)),
   site_note_delete_result: (msg) => validRequestId(msg.requestId) && typeof msg.ok === "boolean" && (msg.error === undefined || isShortText(msg.error)),
   site_note_list_result: (msg) => validRequestId(msg.requestId) && typeof msg.ok === "boolean" && (msg.error === undefined || isShortText(msg.error)) && (msg.notes === undefined || Array.isArray(msg.notes) && msg.notes.length <= 1000 && msg.notes.every((n: unknown) => { const v = n as { host?: unknown; text?: unknown; runId?: unknown } | null; return !!v && typeof v.host === "string" && normalizeMemoryHostname(v.host) === v.host && typeof v.text === "string" && v.text.length > 0 && v.text.length <= 200 && typeof v.runId === "string" && v.runId.length > 0 && v.runId.length <= 200; })),
+  skill_demonstration_result: msg => validRequestId(msg.requestId)
+    && (msg.error === undefined || isShortText(msg.error))
+    && (msg.draftId === undefined || validMemoryId(msg.draftId))
+    && (msg.plan === undefined || isDemonstrationPlan(msg.plan))
+    && (msg.result === undefined || isLearnedOperationResult(msg.result))
+    && (msg.saved === undefined || msg.saved === true),
   skill_operation_run_result: (msg) => validRequestId(msg.requestId) && typeof msg.ok === "boolean" && (msg.result === undefined || isLearnedOperationResult(msg.result)) && (msg.error === undefined || isShortText(msg.error)) && (msg.ok ? !!msg.result : typeof msg.error === "string" && !!msg.error),
   status: (msg) => isAgentRunState(msg.state),
   task_view: (msg) => isTaskView(msg.view),

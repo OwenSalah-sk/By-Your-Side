@@ -7,6 +7,7 @@ import { EDGE_TASK_ABORT, EDGE_TASK_STEER } from "../shared/edge-pill.js";
 import { installFloatCard } from "./float-card.js";
 import { installMarginalia } from "./marginalia.js";
 import { installNudge } from "./nudge.js";
+import { installDemonstrations } from "./demonstrations.js";
 import { installBrowseHabits } from "./browse-habits.js";
 import { installMemoryBackup } from "./memory-backup.js";
 import { migrateVoiceLabs } from "./voice-labs-migration.js";
@@ -250,6 +251,12 @@ let conversationSummaries: import("../../../shared/protocol.js").ConversationSum
 function broadcastConversations() { for (const port of connectedPanels) { const selected = panelConversation(port); try { port.postMessage({kind:"conversations",conversations:conversationSummaries,selectedConversationId:selected,resumeReading:reading.resumeOnOpen(selected)}); } catch {  } } }
 
 const controllers = new Map<string, ReturnType<typeof createConversationController>>();
+
+installDemonstrations(async tabId => {
+  const active = await Promise.all([...controllers.values()].map(async controller =>
+    controller.running() && await controller.worksOn(tabId) && controller.running()));
+  return active.includes(true);
+});
 
 let connectionSnapshot: [ConnState, TransportKind | undefined, string?] = ["connecting", undefined];
 
@@ -1697,6 +1704,7 @@ async function executeToolCall(
 
   const checkIdentity=()=>{
     if(name==='page_translation'&&params.action==='settle')return;
+    if(cancelledToolCalls.has(id))throw new Error('操作已取消，操作未执行。');
     if(programExpired())throw new Error('网页程序已超时，操作未执行。');
     const current=conversationSummaries.find(c=>c.id===conversationId)?.runId;
 
@@ -2856,7 +2864,7 @@ spoken: async (text: string, context?: PageContext, card?: NudgeCard, typed = fa
   return sent;
 },
 stop: () => requestPanelControl("abort"),
-running: () => lastStatus !== "idle",
+running: () => lastStatus !== "idle" || [...statusBySession.values()].some((state) => state !== "idle"),
 notice: emitNotice,
 worksOn: isControllerWorkingOnTab,
 pauseFromPage: (tabId: number) => { void handleTakeover(tabId); requestPanelControl("pause", tabId); },

@@ -8,6 +8,7 @@ import { sendCommand } from "../debugger.js";
 import { assertNoPendingDialog } from "../page-events.js";
 import { getWorkingTabId, resolveReadableTab, resolveTabForRead } from "../state.js";
 import type { CopiedFieldProof } from '../../../../shared/copied-field.js';
+import { DEMONSTRATION_GUARDS } from "../../../../shared/demonstrated-skill.js";
 import { SENSITIVE_FIELD_NAME } from "../../../../shared/trace-sanitize.js";
 
 const MAX_ELEMENT_CHARS = 1_000_000;
@@ -307,7 +308,7 @@ function readInPage(kind: "ref" | "css", ref: number | null, selector: string | 
 }
 
 function parseTarget(target: string): {
-  kind: "ref" | "css" | "xpath" | "text" | "role" | "href";
+  kind: "ref" | "css" | "xpath" | "text" | "role" | "href" | "demonstration";
   ref?: number;
   selector?: string;
   normalized: string;
@@ -321,12 +322,12 @@ function parseTarget(target: string): {
   if (parsed.kind === "ref") return { kind: "ref", ref: parsed.n, normalized: target };
   const args = resolveArgs(parsed);
 
-  return { kind: args.kind as "css" | "xpath" | "text" | "role" | "href", selector: args.selector, normalized: args.kind === "css" ? `loc=css:${args.selector}` : target };
+  return { kind: args.kind as "css" | "xpath" | "text" | "role" | "href" | "demonstration", selector: args.selector, normalized: args.kind === "css" ? `loc=css:${args.selector}` : target };
 }
 
 async function readResolvedNode(
   tabId: number,
-  target: { kind: "xpath" | "text" | "role" | "href" | "css"; selector: string },
+  target: { kind: "xpath" | "text" | "role" | "href" | "css" | "demonstration"; selector: string },
   properties: ElementProperty[],
   check: () => void,
   layout = false,
@@ -335,7 +336,7 @@ async function readResolvedNode(
   check();
   const contextId = await isolatedReadContext(tabId);
   check();
-  const expression = `(${resolveTargetSelector.toString()})(${JSON.stringify(target.kind)}, ${JSON.stringify(target.selector)})`;
+  const expression = `(${resolveTargetSelector.toString()})(${JSON.stringify(target.kind)}, ${JSON.stringify(target.selector)}, ${JSON.stringify(DEMONSTRATION_GUARDS)})`;
 
   const evaluated = await sendCommand<{ result?: { objectId?: string }; exceptionDetails?: { exception?: { description?: string }; text?: string } }>(
     tabId,
@@ -573,7 +574,7 @@ async function readElementInner(
   const read = async (): Promise<{data:ElementData;documentId?:string}> => {
     check();
 
-    if (target.kind === 'xpath' || target.kind === 'text' || target.kind === 'role' || target.kind === 'href') {
+    if (target.kind === 'xpath' || target.kind === 'text' || target.kind === 'role' || target.kind === 'href' || target.kind === 'demonstration') {
       const kind = target.kind;
       const selector = target.selector ?? "";
       const observed = await withObservedDocumentIdentity(tabId, executionKey, () => readResolvedNode(tabId, { kind, selector }, properties, check, fillSource, captureIdentity), check);
@@ -650,6 +651,7 @@ async function readElementInner(
       if (elementMatches(actual, expected)) return {tabId,target:target.normalized,...data,check:{matched:true as const,property:expected.property,elapsedMs:Date.now()-started}};
       const remaining = (params.timeoutMs ?? 0) - (Date.now() - started);
 
+      if (remaining <= 0 && 'notEquals' in expected) throw new Error('NOT_READY: 在等待时间内没有观察到可见结果更新。');
       if (remaining <= 0) throw new Error(`NOT_READY: 条件未满足：${target.normalized} 的 ${expected.property} 当前为 ${JSON.stringify(actual).slice(0,200)}，期望 ${JSON.stringify(expected).slice(0,250)}；页面未被修改，未验证成功。`);
       await new Promise(resolve => setTimeout(resolve, Math.min(100, remaining)));
     }

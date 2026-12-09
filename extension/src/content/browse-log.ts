@@ -49,21 +49,21 @@ function secretField(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElem
 const typedField = (t: EventTarget | null): t is HTMLInputElement | HTMLTextAreaElement =>
   (t instanceof HTMLInputElement && !['checkbox', 'radio', 'submit', 'button', 'hidden', 'file', 'range', 'color'].includes(t.type)) || t instanceof HTMLTextAreaElement;
 
-export function installBrowseLog(): void {
+export function installBrowseLog(paused: () => boolean = () => false): void {
   if (!nudgeableUrl(location.href) || window.top !== window) return;
 
   let href = '';
   const visit = () => {
     if (location.href === href) return;
     href = location.href;
-    setTimeout(() => send({ kind: 'visit', title: squash(document.title, 200) }), 800);
+    setTimeout(() => { if (!paused()) send({ kind: 'visit', title: squash(document.title, 200) }); }, 800);
   };
 
   visit();
   setInterval(() => { if (extensionAlive()) visit(); }, 1000);
 
   document.addEventListener('click', event => {
-    if (!event.isTrusted || !(event.target instanceof Element) || event.target.closest(`[${OVERLAY_ATTR}]`)) return;
+    if (paused() || !event.isTrusted || !(event.target instanceof Element) || event.target.closest(`[${OVERLAY_ATTR}]`)) return;
     const el = event.target.closest<HTMLElement>(CLICKABLE);
 
     if (!el) return;
@@ -80,7 +80,7 @@ export function installBrowseLog(): void {
   document.addEventListener('change', event => {
     const el = event.target;
 
-    if (!event.isTrusted || !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) || secretField(el)) return;
+    if (paused() || !event.isTrusted || !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) || secretField(el)) return;
     const label = fieldLabel(el);
     let value: string;
 
@@ -94,7 +94,7 @@ export function installBrowseLog(): void {
   document.addEventListener('keydown', event => {
     const el = event.target;
 
-    if (!event.isTrusted || event.key !== 'Enter' || event.isComposing || !typedField(el) || el instanceof HTMLTextAreaElement || secretField(el)) return;
+    if (paused() || !event.isTrusted || event.key !== 'Enter' || event.isComposing || !typedField(el) || el instanceof HTMLTextAreaElement || secretField(el)) return;
     const value = squash(el.value, 120);
 
     if (value) send({ kind: 'submit', label: fieldLabel(el), value });
