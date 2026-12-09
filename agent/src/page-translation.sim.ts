@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isProviderThrottle, isUntranslatedSentence, runPageTranslation, translateWithMemory, type TranslateBatch } from "./page-translation.js";
+import { isProviderThrottle, isUntranslatedSentence, restoreTranslationWhitespace, runPageTranslation, salvageTranslations, translateWithMemory, type TranslateBatch } from "./page-translation.js";
 import type { TranslationBlock, TranslationCommand, TranslationReceipt, TranslationSegment } from "../../shared/page-translation.js";
 import { providerConcurrency } from "../../shared/model-capabilities.js";
 
@@ -329,4 +329,46 @@ test("translateWithMemory launches uncached blocks in parallel with pending cach
   } finally {
     process.off("unhandledRejection", onUnhandled);
   }
+});
+
+test("salvageTranslations allows elided inline segments like articles in multi-segment blocks while rejecting blank blocks", () => {
+  const inlineBlock: TranslationBlock = {
+    id: "8",
+    segments: [
+      { id: "8:0", text: "The " },
+      { id: "8:1", text: "Fetch API" },
+      { id: "8:2", text: " provides a JavaScript interface." },
+    ],
+  };
+  const singleBlock: TranslationBlock = {
+    id: "9",
+    segments: [{ id: "9:0", text: "Hello world." }],
+  };
+
+  const accepted = salvageTranslations(JSON.stringify([
+    { id: "8:0", text: "" },
+    { id: "8:1", text: "Fetch API" },
+    { id: "8:2", text: "提供了一个 JavaScript 接口。" },
+  ]), [inlineBlock]);
+  assert.equal(accepted.get("8:0"), "");
+  assert.equal(accepted.get("8:1"), "Fetch API");
+  assert.equal(accepted.get("8:2"), "提供了一个 JavaScript 接口。");
+
+  const restored = restoreTranslationWhitespace([...accepted].map(([id, text]) => ({ id, text })), [inlineBlock]);
+  assert.deepEqual(restored, [
+    { id: "8:0", text: "" },
+    { id: "8:1", text: "Fetch API" },
+    { id: "8:2", text: " 提供了一个 JavaScript 接口。" },
+  ]);
+
+  assert.equal(salvageTranslations(JSON.stringify([{ id: "9:0", text: "" }]), [singleBlock]).size, 0);
+  assert.equal(salvageTranslations(JSON.stringify([
+    { id: "8:0", text: "" },
+    { id: "8:1", text: "   " },
+    { id: "8:2", text: "" },
+  ]), [inlineBlock]).size, 0);
+  assert.equal(salvageTranslations(JSON.stringify([
+    { id: "8:1", text: "Fetch API" },
+    { id: "8:2", text: "提供了一个 JavaScript 接口。" },
+  ]), [inlineBlock]).size, 0);
 });

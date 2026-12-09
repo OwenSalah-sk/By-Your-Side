@@ -49,7 +49,9 @@ export function restoreTranslationWhitespace(translations: TranslationSegment[],
 
     if (text===undefined) throw new Error('译文缺少对应段落。');
 
-    return {id:s.id,text:(s.text.match(/^\s*/)?.[0]??'')+text.trim()+(s.text.match(/\s*$/)?.[0]??'')};
+    const trimmed = text.trim();
+
+    return {id:s.id,text:trimmed ? (s.text.match(/^\s*/)?.[0]??'')+trimmed+(s.text.match(/\s*$/)?.[0]??'') : ''};
   }));
 }
 
@@ -150,7 +152,9 @@ export function salvageTranslations(text: string, blocks: TranslationBlock[]): M
   for (const block of blocks) {
     const texts = block.segments.map(s => repeated.has(s.id) ? undefined : found.get(s.id));
 
-    if (texts.every((t, i) => t !== undefined && (t.trim() || !block.segments[i]!.text.trim()))) block.segments.forEach((s, i) => result.set(s.id, texts[i]!));
+    if (texts.every(t => t !== undefined) && (block.segments.length > 1
+      ? texts.some(t => t!.trim()) || block.segments.every(s => !s.text.trim())
+      : texts.every((t, i) => t!.trim() || !block.segments[i]!.text.trim()))) block.segments.forEach((s, i) => result.set(s.id, texts[i]!));
   }
 
   return result;
