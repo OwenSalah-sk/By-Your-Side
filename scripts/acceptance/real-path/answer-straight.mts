@@ -63,7 +63,7 @@ const model = await startScriptedModel([
   ] },
 ]);
 
-const rp = await launchRealPath({ chromeArgs: [`--host-resolver-rules=MAP ${FETCH_HOST} 127.0.0.1`, "--no-proxy-server"] });
+const rp = await launchRealPath({ chromeArgs: [`--host-resolver-rules=MAP ${FETCH_HOST} 127.0.0.1`, `--ip-address-space-overrides=127.0.0.1:${siteAddress(site).port}=public`, "--no-proxy-server"] });
 
 const checks: Array<{ name: string; pass: boolean; actual: Json }> = [];
 

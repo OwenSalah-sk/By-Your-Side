@@ -80,7 +80,7 @@ const model = await startScriptedModel([
   }
 });
 
-const rp = await launchRealPath({ chromeArgs: [`--host-resolver-rules=MAP ${ORDERS_HOST} 127.0.0.1`, "--no-proxy-server"] });
+const rp = await launchRealPath({ chromeArgs: [`--host-resolver-rules=MAP ${ORDERS_HOST} 127.0.0.1`, `--ip-address-space-overrides=127.0.0.1:${siteAddress(site).port}=public`, "--no-proxy-server"] });
 const rows: Array<Record<string, Json>> = [];
 
 try {

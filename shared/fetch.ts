@@ -14,16 +14,121 @@ export class FetchRefused extends Error {
   readonly executionFact = "not_executed";
 }
 
-const PRIVATE_HOST = /^(localhost|.*\.local|.*\.internal|.*\.localhost)$/i;
+const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.localdomain|.*\.home\.arpa|(?:.*\.)?(?:nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me))$/i;
 
-const PRIVATE_V4 = [
-  /^0\./,
-  /^10\./,
-  /^127\./,
-  /^169\.254\./,
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /^192\.168\./,
-];
+function normalizeHost(hostname: string): string {
+  return hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+}
+
+function parseIpv4(host: string): [number, number, number, number] | null {
+  const parts = host.split(".");
+
+  if (parts.length !== 4) return null;
+  const nums: number[] = [];
+
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+
+    if (n < 0 || n > 255) return null;
+    nums.push(n);
+  }
+
+  return [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
+}
+
+function isPrivateIpv4([a, b, c]: [number, number, number, number]): boolean {
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+
+  if (a === 100 && b >= 64 && b <= 127) return true;
+
+  if (a === 169 && b === 254) return true;
+
+  if (a === 172 && b >= 16 && b <= 31) return true;
+
+  if (a === 192 && b === 168) return true;
+
+  return a === 192 && b === 0 && (c === 0 || c === 2);
+}
+
+function parseIpv6(host: string): number[] | null {
+  if (!host.includes(":")) return null;
+  const clean = host.split("%")[0] ?? "";
+  const halves = clean.split("::");
+
+  if (halves.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(":");
+    const out: number[] = [];
+
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i]!;
+
+      if (i === tokens.length - 1 && token.includes(".")) {
+        const v4 = parseIpv4(token);
+
+        if (!v4) return null;
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(token)) return null;
+        out.push(parseInt(token, 16));
+      }
+    }
+
+    return out;
+  };
+
+  const left = parseSide(halves[0]!);
+  const right = halves.length === 2 ? parseSide(halves[1]!) : [];
+
+  if (!left || !right) return null;
+
+  if (halves.length === 1) return left.length === 8 ? left : null;
+  const missing = 8 - left.length - right.length;
+
+  if (missing < 1) return null;
+
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function embeddedIpv4(g: number[]): [number, number, number, number] {
+  return [(g[6]! >> 8) & 0xff, g[6]! & 0xff, (g[7]! >> 8) & 0xff, g[7]! & 0xff];
+}
+
+function isPrivateIpv6(g: number[]): boolean {
+  const allZeroPrefix = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+
+  if (allZeroPrefix && g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+
+  if (allZeroPrefix && (g[5] === 0xffff || g[5] === 0)) return isPrivateIpv4(embeddedIpv4(g));
+
+  if (g[0] === 0x0064 && g[1] === 0xff9b && ((g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) || g[2] === 1)) {
+    return isPrivateIpv4(embeddedIpv4(g));
+  }
+
+  const head = g[0]!;
+
+  return (head & 0xfe00) === 0xfc00 || (head & 0xffc0) === 0xfe80 || (head & 0xffc0) === 0xfec0 || (head & 0xff00) === 0xff00;
+}
+
+export function isPrivateOrLocalHost(hostname: string): boolean {
+  const host = normalizeHost(hostname);
+
+  if (!host || PRIVATE_HOST.test(host)) return true;
+  const v4 = parseIpv4(host);
+
+  if (v4) return isPrivateIpv4(v4);
+  const v6 = parseIpv6(host);
+
+  return v6 ? isPrivateIpv6(v6) : false;
+}
+
+export function isReservedInvalidHost(hostname: string): boolean {
+  const host = normalizeHost(hostname);
+
+  return host === "invalid" || host.endsWith(".invalid");
+}
 
 interface FetchRequest {
   url: string;
@@ -53,9 +158,9 @@ export function normalizeFetchRequest(raw: {
     throw new FetchRefused(`fetch 只支持 http(s)，收到 ${parsed.protocol}。操作未执行。`);
   }
 
-  const host = parsed.hostname.replace(/^\[|\]$/g, "");
-  if (PRIVATE_HOST.test(host) || PRIVATE_V4.some((re) => re.test(host)) || host === "::1" || /^f[cd][0-9a-f]{2}:/i.test(host)) {
-    throw new FetchRefused(`fetch 拒绝本地/私网地址（${host}）：带着登录态的请求不能指向本机服务，没有发出请求。要读这个页面，请用 open_tab 或 navigate 打开它，再用 snapshot 阅读。`);
+  const host = normalizeHost(parsed.hostname);
+  if (isPrivateOrLocalHost(parsed.hostname)) {
+    throw new FetchRefused(`fetch 拒绝本地/私网地址（${host || parsed.hostname}）：带着登录态的请求不能指向本机服务，没有发出请求。要读这个页面，请用 open_tab 或 navigate 打开它，再用 snapshot 阅读。`);
   }
 
   const method = String(raw.method ?? "GET").toUpperCase();

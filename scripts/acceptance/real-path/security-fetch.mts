@@ -36,7 +36,7 @@ const model = await startScriptedModel(scenarios.map(s => ({
     { text: `${s.name}检查结束。` },
   ],
 })));
-const rp = await launchRealPath({ chromeArgs: ["--host-resolver-rules=MAP public.security.test 127.0.0.1", "--no-proxy-server"] });
+const rp = await launchRealPath({ chromeArgs: ["--host-resolver-rules=MAP public.security.test 127.0.0.1", `--ip-address-space-overrides=127.0.0.1:${port}=public`, "--no-proxy-server"] });
 const checks: Array<{ name: string; pass: boolean; detail: unknown }> = [];
 let panel = "";
 try {

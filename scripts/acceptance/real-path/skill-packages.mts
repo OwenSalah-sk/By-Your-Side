@@ -56,7 +56,7 @@ const model = await startScriptedModel(rules, undefined, payload => {
   const text = textOf(messages[at]!.content);
   turns.set(text, messages.slice(at + 1).filter(message => message.role === "tool").map(message => textOf(message.content)));
 });
-const rp = await launchRealPath({ chromeArgs: [`--host-resolver-rules=MAP ${host} 127.0.0.1:${siteAddress(site).port}`, "--no-proxy-server"] });
+const rp = await launchRealPath({ chromeArgs: [`--host-resolver-rules=MAP ${host} 127.0.0.1:${siteAddress(site).port}`, `--ip-address-space-overrides=127.0.0.1:${siteAddress(site).port}=public`, "--no-proxy-server"] });
 const checks: Array<{ name: string; pass: boolean; actual: Json }> = [];
 const check = (name: string, pass: boolean, actual: Json) => { checks.push({ name, pass, actual }); console.log(`${pass ? "PASS" : "FAIL"} ${name}`, JSON.stringify(actual)); };
 let panel = "";

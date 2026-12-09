@@ -331,7 +331,7 @@ export interface SendConfirmView {
   route?: "click" | "script" | "enter" | "request";
   outcome?: SendConfirmOutcome;
   clicked?: "yes" | "no" | "unknown" | "changed" | "unverified";
-  kind?: "search" | "send" | "request";
+  kind?: "search" | "send" | "request" | "network";
   query?: string;
   path?: string;
   method?: string;

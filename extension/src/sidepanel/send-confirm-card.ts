@@ -16,6 +16,14 @@ const SENT_TEXT: Record<NonNullable<SendConfirmView["clicked"]>, string> = {
   unverified: "无法核对发送内容，未发送；请检查网页",
 };
 
+const NETWORK_SENT_TEXT: Record<NonNullable<SendConfirmView["clicked"]>, string> = {
+  yes: "你确认过，已允许本次会话访问",
+  no: "你确认了，但这次请求未发出",
+  unknown: "你确认了访问，但没有连上这个网站",
+  changed: "确认后目标发生变化，未发出；请重新确认",
+  unverified: "无法核对目标地址，未发出",
+};
+
 const OUTCOME_TEXT: Record<Exclude<SendConfirmOutcome, "send">, string> = {
   decline: HELD_TEXT.declined,
   stopped: HELD_TEXT.stopped,
@@ -25,7 +33,7 @@ const OUTCOME_TEXT: Record<Exclude<SendConfirmOutcome, "send">, string> = {
 
 const OPTIONAL_STR = ["content", "recipient", "query", "path", "method", "body"] as const;
 const OPTIONAL_NUM = ["startedAt", "expiresAt"] as const;
-const KINDS = ["search", "send", "request"] as const;
+const KINDS = ["search", "send", "request", "network"] as const;
 
 function isSendConfirmView(v: unknown): v is SendConfirmView {
   if (!v || typeof v !== "object") return false;
@@ -154,7 +162,11 @@ function paint(card: Card): void {
 
   if (view.outcome) {
     if (view.outcome === "timeout" && card.announced) announce(OUTCOME_TEXT.timeout);
-    resultLine(card, view.outcome === "send" ? view.clicked ? SENT_TEXT[view.clicked] : "你确认了发送" : OUTCOME_TEXT[view.outcome], "done");
+    const network = view.kind === "network";
+    const text = view.outcome === "send"
+      ? view.clicked ? (network ? NETWORK_SENT_TEXT : SENT_TEXT)[view.clicked] : network ? "你确认了访问" : "你确认了发送"
+      : network && view.outcome === "decline" ? "你拒绝了这次后台访问" : OUTCOME_TEXT[view.outcome];
+    resultLine(card, text, "done");
     return;
   }
 

@@ -77,6 +77,38 @@ function notSent(message: string, heldReason?: HeldReason): Error {
 }
 
 const declined = new Set<string>();
+const approvedNetworkOrigins = new Map<string, Set<string>>();
+const declinedNetworkOrigins = new Map<string, Set<string>>();
+const directPublicHosts = new Map<string, Set<string>>();
+
+function addScopedOrigin(store: Map<string, Set<string>>, scopeKey: string, origin: string): void {
+  let set = store.get(scopeKey);
+
+  if (!set) {
+    if (store.size >= 200) store.delete(store.keys().next().value!);
+    set = new Set();
+    store.set(scopeKey, set);
+  }
+
+  if (set.size >= 64) set.delete(set.values().next().value!);
+  set.add(origin);
+}
+
+export function isNetworkOriginApproved(scopeKey: string, origin: string): boolean {
+  return approvedNetworkOrigins.get(scopeKey)?.has(origin) === true;
+}
+
+export function approveNetworkOrigin(scopeKey: string, origin: string): void {
+  addScopedOrigin(approvedNetworkOrigins, scopeKey, origin);
+}
+
+export function markDirectPublicHost(scopeKey: string, hostname: string): void {
+  addScopedOrigin(directPublicHosts, scopeKey, hostname.toLowerCase());
+}
+
+export function isDirectPublicHost(scopeKey: string, hostname: string): boolean {
+  return directPublicHosts.get(scopeKey)?.has(hostname.toLowerCase()) === true;
+}
 
 type Confirmation =
   | { phase: "preparing" | "opening" | "checking_outcome" }
@@ -99,7 +131,7 @@ function waitingConfirmations() {
 
 const panelPorts = new Set<chrome.runtime.Port>();
 
-const confirmedViews = new WeakMap<SendGuard, SendConfirmView>();
+const confirmedViews = new WeakMap<SendGuard, SendConfirmView[]>();
 const confirmedChecks = new WeakMap<SendGuard, () => Promise<void>>();
 
 export async function recheckConfirmedSend(guard: SendGuard): Promise<void> {
@@ -116,11 +148,12 @@ function stoppedText(guard: SendGuard): string {
 export async function reportSendClick<T extends { sendConfirmed?: true; heldReason?: HeldReason }>(guard: SendGuard, run: Promise<T>): Promise<T> {
   const report = (clicked: NonNullable<SendConfirmView["clicked"]>) => {
     confirmedChecks.delete(guard);
-    const view = confirmedViews.get(guard);
+    const views = confirmedViews.get(guard);
 
-    if (!view) return;
+    if (!views?.length) return;
     confirmedViews.delete(guard);
-    guard.waiting(false, undefined, { ...view, clicked });
+
+    for (const view of views) guard.waiting(false, undefined, { ...view, clicked });
   };
 
   try {
@@ -254,6 +287,49 @@ export function requestSummary(body: string | undefined): string | undefined {
   return text?.replace(/\s+/g, " ").trim().slice(0, 120) || undefined;
 }
 
+export async function confirmUnverifiedNetwork(
+  tabId: number,
+  request: Readonly<{ url: string; origin: string; host: string; method: string; path: string }>,
+  guard: SendGuard,
+  scopeKey: string,
+): Promise<void> {
+  if (isNetworkOriginApproved(scopeKey, request.origin)) return;
+  const taskKey = guard.task;
+
+  if (taskKey && declinedNetworkOrigins.get(taskKey)?.has(request.origin)) {
+    throw notSent(`用户这一轮已经拒绝后台访问 ${request.host}：请求未发出，不再重复询问。不要再重试后台读取；如确需查看，请改用可见标签页打开或向用户说明。`, "repeat");
+  }
+
+  if (confirmations.has(tabId)) throw notSent(BUSY_TEXT, "busy");
+  confirmations.set(tabId, { phase: "preparing" });
+
+  try {
+    await bringForwardForUser(tabId, "send_confirm");
+    await askUser(tabId, guard, null, `${request.method} ${request.path}`.slice(0, 60), {
+      host: request.host,
+      route: "request",
+      kind: "network",
+      path: request.path,
+      method: request.method,
+    });
+  } catch (error) {
+    const reason = (error as { heldReason?: HeldReason } | null)?.heldReason;
+
+    if (reason === "declined") {
+      if (taskKey) addScopedOrigin(declinedNetworkOrigins, taskKey, request.origin);
+      throw notSent(`用户拒绝在无法核验公网地址的情况下后台访问 ${request.host}：请求未发出。不要再重试后台读取；如确需查看，请改用可见标签页打开或向用户说明。`, "declined");
+    }
+
+    if (reason === "stopped" || reason === "left" || reason === "timeout") {
+      throw notSent(`未获得后台访问 ${request.host} 的确认：请求未发出。`, reason);
+    }
+
+    throw error;
+  } finally {
+    confirmations.delete(tabId);
+  }
+}
+
 export async function confirmRequest(tabId: number, request: Readonly<{ url: string; method: string; headers: Readonly<Record<string, string>>; body?: string }>, guard: SendGuard): Promise<void> {
   const classified = classifyRequest(request);
   if (!classified.confirm) return;
@@ -333,7 +409,11 @@ async function askUser(tabId: number, guard: SendGuard, key: string | null, labe
   const { content: _draft, ...withoutDraft } = view;
   guard.waiting(false, undefined, { ...withoutDraft, outcome: final });
 
-  if (final === "send") confirmedViews.set(guard, withoutDraft);
+  if (final === "send") {
+    const list = confirmedViews.get(guard) ?? [];
+    list.push(withoutDraft);
+    confirmedViews.set(guard, list);
+  }
 
   if (outcome === "send" && final === "stopped") throw notSent(stoppedText(guard), "stopped");
 

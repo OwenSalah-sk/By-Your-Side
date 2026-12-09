@@ -65,7 +65,7 @@ import { bringForwardForUser } from "./foreground.js";
 import { circledNames, locatedRef } from "./located-names.js";
 import { getWorkingTabMap as allWorkingTabs, getWorkingTabId as workingTabForKey, setSessionClaimBlocked as blockKey, executionKey, parseExecutionKey, findSessionsForTab, guardToolAccess, setVisibleConversationId, setConversationTitle, assertTargetTabOpen, resolveReadableTab } from "./state.js";
 import { isRestrictedPage, RestrictedPageError } from '../../../shared/restricted-page.js';
-import { confirmRequest, reportSendClick, type SendGuard } from "./send-confirm.js";
+import { approveNetworkOrigin, confirmRequest, confirmUnverifiedNetwork, isDirectPublicHost, isNetworkOriginApproved, markDirectPublicHost, reportSendClick, type SendGuard } from "./send-confirm.js";
 import { readElement } from "./exec/read-element.js";
 import { readElements } from "./exec/read-elements.js";
 import { PendingControlTimeout } from "./control-pending.js";
@@ -1762,7 +1762,15 @@ async function executeToolCall(
       accept_dialog:(p,s)=>acceptDialog(p,s,beforeDispatch),
       dismiss_dialog:(p,s)=>dismissDialog(p,s,beforeDispatch),
       page_translation:(p,s)=>pageTranslation(p,s,beforeDispatch),
-      fetch:(p,s)=>reportSendClick(sendGuard, fetchUrl(p,{beforeDispatch, confirmPost: async request => confirmRequest(await requestConfirmTab(s), request, sendGuard)})),
+      fetch:(p,s)=>reportSendClick(sendGuard, fetchUrl(p,{
+        beforeDispatch,
+        confirmPost: async request => confirmRequest(await requestConfirmTab(s), request, sendGuard),
+        isUnverifiedNetworkApproved: origin => isNetworkOriginApproved(conversationId, origin),
+        onUnverifiedNetworkApproved: origin => approveNetworkOrigin(conversationId, origin),
+        onDirectPublicSuccess: host => markDirectPublicHost(conversationId, host),
+        isDirectPublicHost: host => isDirectPublicHost(conversationId, host),
+        confirmUnverifiedNetwork: async request => confirmUnverifiedNetwork(await requestConfirmTab(s), request, sendGuard, conversationId),
+      })),
       click:(p,s)=>reportSendClick(sendGuard, click(p,s,pointerGuard,sendGuard,true)),
       guide_step:(p,s)=>guideStep(p,s,sendGuard),
       press_key:(p,s)=>reportSendClick(sendGuard, pressKeyGuarded(p,s,sendGuard,beforeDispatch)),

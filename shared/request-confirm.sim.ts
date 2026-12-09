@@ -62,6 +62,15 @@ test("确认卡标题是人话，JSON 只进技术细节", () => {
   assert.equal(sendCard.no, "先不发");
   assert.match(sendCard.headline, /「发送」/);
   assert.equal(sendCard.quote, "周五下午三点开会。");
+
+  const netCard = confirmCopy({ host: "en.wikipedia.org", label: "GET /robots.txt", route: "request", kind: "network", method: "GET", path: "/robots.txt" });
+  assert.equal(netCard.kind, "network");
+  assert.match(netCard.headline, /en\.wikipedia\.org/);
+  assert.match(netCard.impact ?? "", /本机代理/);
+  assert.equal(netCard.yes, "允许访问");
+  assert.equal(netCard.no, "先不要");
+  assert.equal(netCard.tech?.method, "GET");
+  assert.equal(netCard.tech?.path, "/robots.txt");
 });
 
 test("超时原文收成带耗时的中文", () => {

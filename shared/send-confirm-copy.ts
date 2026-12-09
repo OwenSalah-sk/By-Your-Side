@@ -8,7 +8,7 @@ export interface ConfirmCopy {
   quote?: string;
   yes: string;
   no: string;
-  kind: "search" | "send" | "request";
+  kind: "search" | "send" | "request" | "network";
   tech?: { method: string; path: string; body?: string };
 }
 
@@ -60,6 +60,17 @@ export function confirmCopy(view: Pick<SendConfirmView, "host" | "label" | "cont
       quote,
       yes: "发送",
       no: "先不发",
+      kind,
+      tech,
+    };
+  }
+
+  if (kind === "network") {
+    return {
+      headline: site ? `要允许后台访问 ${site} 吗？` : "要允许这次后台访问吗？",
+      impact: "浏览器无法确认它是否属于公网，可能因为开启了本机代理，或该地址指向本机或内网。确认后，本次会话再访问这个网站不再重复询问。",
+      yes: "允许访问",
+      no: "先不要",
       kind,
       tech,
     };
