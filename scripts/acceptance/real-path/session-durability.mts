@@ -73,7 +73,7 @@ const state=()=>rp.evaluate(panel,`({ready:document.querySelector('#send-btn')?.
 
 async function open(){panel=await rp.attach(await rp.openSidePanel());await until(async()=>((await state())?.ready)||undefined,20000,'侧栏可发送');}
 
-async function send(text:string,marker:string){await rp.click(panel,'#input');await rp.typeText(panel,text);await rp.pressEnter(panel);await until(async()=>{const s=await state();
+async function send(text:string,marker:string){await rp.focusForTyping(panel,'#input');await rp.typeText(panel,text);await rp.pressEnter(panel);await until(async()=>{const s=await state();
 
 return !s.busy&&s.text?.includes(marker)?s:undefined;},60000,marker);await sleep(500);}
 
@@ -111,7 +111,7 @@ try{
  await rp.click(panel,'#conversation-switcher');await rp.click(panel,`[data-conversation-id="${originalId}"]`);await until(async()=>(await state()).text?.includes(code),10000,'切回原会话');
  await send('删除恢复文件resume.csv。' ,'已删除恢复文件');await rp.restart();await open();assert.ok((await state()).cards.every(c=>c.name!=='resume.csv'||c.deleted==='true'),'删除不复活');
  const work2=await rp.cdp.send('Target.createTarget',{url:`http://127.0.0.1:${siteAddress(site).port}`});await rp.cdp.send('Target.activateTarget',{targetId:work2.targetId});await sleep(300);
- await rp.click(panel,'#input');await rp.typeText(panel,'防重复验收：向当前页提交一次，完成后停止。');await rp.pressEnter(panel);
+ await rp.focusForTyping(panel,'#input');await rp.typeText(panel,'防重复验收：向当前页提交一次，完成后停止。');await rp.pressEnter(panel);
  await until(async()=>commits===1||undefined,20000,'真实提交已发生，回执挂起');
  const restartOffset=requests.length;await rp.restart({abrupt:true});await open();
  await sleep(1500);assert.equal(commits,1,'重启不自动重放');

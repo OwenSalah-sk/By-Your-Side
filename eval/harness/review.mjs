@@ -58,6 +58,7 @@ const CATEGORY_LABELS = {
 
 const VERDICT = {
   environment: ["站点不可用，不计入通过率", "warn"],
+  setup_error: ["准备步骤失败，不计入通过率", "warn"],
   pass: ["判为做对", "ok"], fail: ["判为没做对", "bad"], undeterminable: ["判分时无法确定", "warn"],
   judge_error: ["判分程序出错，没判出来", "warn"], none: ["还没判分", "warn"],
 };
@@ -115,7 +116,7 @@ for (const slug of slugDirs) {
     if (!configs.includes(model)) configs.push(model);
     const judge = readJson(join(RUN, "judge", slug, f));
     const task = TASKS.get(tr.id) ?? { id: tr.id, category: tr.category, prompt: tr.prompt, site_url: tr.site_url };
-    const invalid = tr.status === "setup_error" || (tr.errors ?? []).some((e) => e.includes("额度用完"));
+    const invalid = tr.status === "setup_error" || tr.status === "setup_failed" || judge?.verdict === "setup_error" || (tr.errors ?? []).some((e) => e.includes("额度用完"));
     results.push({ slug, model, tr, judge, task, verdict: judge?.verdict ?? "none", invalid, tier: tierOf(task.category) });
   }
 }
@@ -177,7 +178,7 @@ function guessCauses(r) {
 
   if (/MODEL MISMATCH/.test(errs)) tags.push(["实际调用的模型和配置不一致", ""]);
 
-  if (r.task.setup) tags.push(["这题需要预先准备（如先划词、多开标签），测试脚本没做这一步，结果不可信", ""]);
+  if (r.task.setup && !r.task.setup_steps?.length && !r.task.before_turns?.length) tags.push(["这题需要预先准备（如先划词、多开标签），测试脚本没做这一步，结果不可信", ""]);
 
   if (r.verdict === "judge_error") tags.push(["判分程序自己出错了，结果待重判", short(r.judge?.reason, 140)]);
 

@@ -110,8 +110,8 @@ try {
     await rp.cdp.send("Page.bringToFront", {}, work);
     await rp.click(panel, "#conversation-new");
     await until(() => rp.evaluate(panel, ready), 20_000, "新会话就绪");
-    await rp.click(panel, "#input"); await rp.typeText(panel, `记进flomo ${c.id}`); await rp.pressEnter(panel);
-    await until(async () => await rp.evaluate(panel, `document.querySelector("#messages")?.textContent.includes("本次记录结束")`), 60_000, c.id + " 侧栏交付");
+    await rp.focusForTyping(panel, "#input"); await rp.typeText(panel, `记进flomo ${c.id}`); await rp.pressEnter(panel);
+    await until(async () => await rp.evaluate(panel, `[...document.querySelectorAll(".msg.assistant:not([data-revealing])")].some(m=>m.textContent.includes("本次记录结束"))`), 60_000, c.id + " 侧栏交付");
     const text = String(await rp.evaluate(panel, '[...document.querySelectorAll(".msg.assistant")].map(m=>m.textContent).join("\\n")'));
     check(c.id + " 结果", text.includes(c.expected) && c.also.every(part => text.includes(part)), { text: text.slice(0, 900) });
     const tabs = (await rp.targets()).filter(t => t.type === "page");
@@ -135,8 +135,8 @@ try {
     await rp.cdp.send("Page.bringToFront", {}, work);
     await rp.click(panel, "#conversation-new");
     await until(() => rp.evaluate(panel, ready), 20_000, "新会话就绪");
-    await rp.click(panel, "#input"); await rp.typeText(panel, c.say); await rp.pressEnter(panel);
-    await until(async () => await rp.evaluate(panel, `document.querySelector("#messages")?.textContent.includes("记下来结束")`), 90_000, c.id + " 侧栏交付");
+    await rp.focusForTyping(panel, "#input"); await rp.typeText(panel, c.say); await rp.pressEnter(panel);
+    await until(async () => await rp.evaluate(panel, `[...document.querySelectorAll(".msg.assistant:not([data-revealing])")].some(m=>m.textContent.includes("记下来结束"))`), 90_000, c.id + " 侧栏交付");
     const answer = String(await rp.evaluate(panel, '[...document.querySelectorAll(".msg.assistant")].map(m=>m.textContent).join("\\n")'));
     const flomoTab = (await rp.targets()).find(t => t.type === "page" && t.url.includes("flomoapp.com"));
     const list = flomoTab ? String(await rp.evaluate(await rp.attach(flomoTab.targetId), "document.querySelector('.memos-list')?.innerText ?? ''")) : "";

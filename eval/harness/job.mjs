@@ -73,26 +73,116 @@ const traceSince = (after) => `(async () => {
 
 const selectText = (needle) => `(() => {
   const want = ${JSON.stringify(needle)}.replace(/\\s+/g, "");
-  let flat = ""; const at = [];
+  if (!want || !document.body) return null;
+  const chunks = [];
+  let total = 0;
 
   const walk = (root) => {
     const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     for (let n = w.nextNode(); n; n = w.nextNode()) {
-      if (n.shadowRoot) walk(n.shadowRoot);
-      const el = n.nodeType === 3 && (n.parentElement ?? n.parentNode.host);
-      if (!el || el.closest("script,style,noscript") || !el.checkVisibility()) continue;
-      for (let i = 0; i < n.data.length; i++) if (!/\\s/.test(n.data[i])) { flat += n.data[i]; at.push([n, i]); }
+      if (n.nodeType === 1) { if (n.shadowRoot) walk(n.shadowRoot); continue; }
+      const el = n.parentElement ?? n.parentNode?.host;
+      if (!el || el.closest("script,style,noscript,template")) continue;
+      const s = n.data.replace(/\\s+/g, "");
+      if (!s) continue;
+      chunks.push({ n, s, start: total, end: total + s.length });
+      total += s.length;
     }
   };
 
   walk(document.body);
-  const i = flat.indexOf(want);
-  if (i < 0) return null;
-  const range = document.createRange();
-  range.setStart(...at[i]); range.setEnd(at[i + want.length - 1][0], at[i + want.length - 1][1] + 1);
-  (at[i][0].parentElement ?? at[i][0].parentNode.host).scrollIntoView({ block: "center", behavior: "instant" });
-  getSelection().removeAllRanges(); getSelection().addRange(range);
-  return getSelection().toString();
+  const flat = chunks.map((c) => c.s).join("");
+  const locate = (offset, endSide) => {
+    let lo = 0, hi = chunks.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (chunks[mid].end <= offset) lo = mid + 1; else hi = mid;
+    }
+    const c = chunks[lo];
+    let seen = offset - c.start;
+    for (let i = 0; i < c.n.data.length; i++) {
+      if (!/\\s/.test(c.n.data[i])) {
+        if (seen === 0) return [c.n, endSide ? i + 1 : i];
+        seen--;
+      }
+    }
+    return [c.n, c.n.data.length];
+  };
+
+  for (let from = 0; ; ) {
+    const i = flat.indexOf(want, from);
+    if (i < 0) return null;
+    const [startNode, startOff] = locate(i, false);
+    const [endNode, endOff] = locate(i + want.length - 1, true);
+    const startEl = startNode.parentElement ?? startNode.parentNode?.host;
+    if (startEl && (!startEl.checkVisibility || startEl.checkVisibility())) {
+      const range = document.createRange();
+      range.setStart(startNode, startOff);
+      range.setEnd(endNode, endOff);
+      startEl.scrollIntoView({ block: "center", behavior: "instant" });
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return getSelection().toString();
+    }
+    from = i + 1;
+  }
+})()`;
+
+const INITIAL_PAGE_STATE_PROBE = `(() => {
+  const bodyText = document.body?.innerText ?? '';
+  const codeText = [...document.querySelectorAll('pre, code')].slice(0, 60).map((e) => e.innerText ?? '').join('\\n');
+  return {
+    url: location.href,
+    bodyTextLen: bodyText.length,
+    cjkCount: (bodyText.match(/[\\u4e00-\\u9fff]/g) ?? []).length,
+    latinCount: (bodyText.match(/[A-Za-z]/g) ?? []).length,
+    codeCjkCount: (codeText.match(/[\\u4e00-\\u9fff]/g) ?? []).length,
+  };
+})()`;
+
+const PAGE_STATE_PROBE = `(() => {
+  const formFields = [...document.querySelectorAll('input,select,textarea')]
+    .filter((e) => e.type !== 'hidden' && e.type !== 'password')
+    .slice(0, 100)
+    .map((e) => ({
+      tag: e.tagName.toLowerCase(),
+      type: e.type || '',
+      name: e.name || '',
+      id: e.id || '',
+      checked: e.type === 'checkbox' || e.type === 'radio' ? !!e.checked : null,
+      value: e.tagName === 'SELECT' ? (e.selectedOptions[0]?.text ?? e.value ?? '') : (e.value ?? ''),
+      rawValue: e.value ?? '',
+    }));
+  const translationEls = [...document.querySelectorAll('[data-bys-translation="true"]')];
+  const styledBlocks = [...document.querySelectorAll('p, h1, h2, h3, li, article, td, blockquote')]
+    .filter((e) => e.style?.fontFamily)
+    .slice(0, 40);
+  const translationFonts = [...new Set([
+    ...translationEls.slice(0, 30).map((e) => getComputedStyle(e).fontFamily),
+    ...styledBlocks.map((e) => e.style.fontFamily || getComputedStyle(e).fontFamily),
+  ].filter(Boolean))];
+  const codeEls = [...document.querySelectorAll('pre, code')].slice(0, 60);
+  const translatedCodeCount = codeEls.filter((e) => e.querySelector('[data-bys-translation]') || e.closest('[data-bys-translation]')).length;
+  const codeText = codeEls.map((e) => e.innerText ?? '').join('\\n');
+  const codeCjkCount = (codeText.match(/[\\u4e00-\\u9fff]/g) ?? []).length;
+  const markHost = document.querySelector('[data-sideagent-overlay="marks"]');
+  const bodyText = document.body?.innerText ?? '';
+  const cjkCount = (bodyText.match(/[\\u4e00-\\u9fff]/g) ?? []).length;
+  const latinCount = (bodyText.match(/[A-Za-z]/g) ?? []).length;
+  return {
+    url: location.href,
+    title: document.title,
+    formFields,
+    translationCount: translationEls.length,
+    translationFonts,
+    codeBlockCount: codeEls.length,
+    translatedCodeCount,
+    codeCjkCount,
+    hasMarksOverlay: !!markHost,
+    bodyTextLen: bodyText.length,
+    cjkCount,
+    latinCount,
+  };
 })()`;
 
 const READING_PROBE = `chrome.storage.session.get("readingRecords").then((s) => {
@@ -186,6 +276,16 @@ export async function runJob({ task, model, outDir, capMs = 240000, log = () => 
     }
     const initialSite = await observeSite(navigation.errorText ?? "");
     const initialBlock = siteBlock(initialSite);
+    rec.initial_page_state = await Promise.race([
+      evalIn(pageSid, INITIAL_PAGE_STATE_PROBE),
+      sleep(5000).then(() => null),
+    ]).catch(() => null) ?? {
+      url: initialSite.url,
+      cjkCount: (initialSite.text.match(/[\u4e00-\u9fff]/g) ?? []).length,
+      latinCount: (initialSite.text.match(/[A-Za-z]/g) ?? []).length,
+      codeCjkCount: 0,
+      bodyTextLen: initialSite.text.length,
+    };
 
     if (initialBlock && !dryRun) {
       const recorded = await evalIn(ps, traceSince(0));
@@ -202,6 +302,7 @@ export async function runJob({ task, model, outDir, capMs = 240000, log = () => 
     }
 
     let selected = null;
+    let cardInputPoint = null;
     rec.setup = [];
 
     const shadowCenter = async (attr, value) => {
@@ -228,17 +329,31 @@ export async function runJob({ task, model, outDir, capMs = 240000, log = () => 
       return q && box.model.width > 0 ? { x: (q[0] + q[4]) / 2, y: (q[1] + q[5]) / 2 } : null;
     };
 
+    const findReadingInput = async () =>
+      (await shadowCenter("aria-label", "关于这段继续提问"))
+      ?? (await shadowCenter("aria-label", "关于选中文字的问题"));
+
+    let setupEnvBlock = null;
     try {
       for (const step of task.setup_steps ?? []) {
         if (step.type === "open_tabs") {
           for (const url of step.urls.map(siteUrl)) {
             const sid = await rp.attach((await rp.cdp.send("Target.createTarget", { url, background: true })).targetId);
             await until(() => evalIn(sid, "location.href !== 'about:blank' && document.readyState === 'complete'").catch(() => false), 45000, `tab load ${url}`).catch((e) => rec.errors.push(`setup: ${e.message}`));
-            const landed = await evalIn(sid, "location.href + ' | ' + document.title").catch(() => "?");
+            const tabPage = await evalIn(sid, `({url:location.href,title:document.title,text:(document.body?.innerText??'').slice(0,2000),challenge:!!document.querySelector('.g-recaptcha,.h-captcha,.cf-turnstile,iframe[src*="challenges.cloudflare.com"]')})`).catch(() => null);
+            const landed = tabPage ? `${tabPage.url} | ${tabPage.title}` : "?";
             rec.setup.push(`open_tabs ${url} -> ${landed}`);
             await rp.detach(sid);
 
-            if (!/^https?:/.test(landed)) throw new Error(`tab did not load: ${url} -> ${landed}`);
+            if (!tabPage || !/^https?:/.test(tabPage.url)) {
+              setupEnvBlock = { kind: "open_tab_unavailable", evidence: [{ url, landed }] };
+              throw new Error(`tab did not load: ${url} -> ${landed}`);
+            }
+            const tabBlocked = siteBlock({ ...tabPage, requestedUrl: url });
+            if (tabBlocked) {
+              setupEnvBlock = tabBlocked;
+              throw new Error(`tab blocked (${tabBlocked.kind}): ${url}`);
+            }
           }
         } else if (step.type === "select_text") {
           selected = await evalIn(pageSid, selectText(step.text));
@@ -251,20 +366,29 @@ export async function runJob({ task, model, outDir, capMs = 240000, log = () => 
           const ask = await until(() => shadowCenter("data-act", "ask"), 10000, "划词 toolbar 问 AI");
 
           for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await rp.cdp.send("Input.dispatchMouseEvent", { type, x: ask.x, y: ask.y, button: "left", clickCount: 1 }, pageSid);
-          await until(() => shadowCenter("aria-label", "关于选中文字的问题"), 10000, "划词 card input");
+          cardInputPoint = await until(findReadingInput, 10000, "划词 card input");
           rec.setup.push(`select_text ${selected.length} chars "${selected.replace(/\s+/g, " ").slice(0, 80)}" -> 划词 card open`);
         } else throw new Error(`unknown setup step ${step.type}`);
       }
 
       await rp.cdp.send("Page.bringToFront", {}, pageSid).catch(() => {});
     } catch (e) {
-      rec.status = "setup_failed";
+      const postSetupSite = await observeSite().catch(() => null);
+      const postBlock = setupEnvBlock ?? siteBlock(postSetupSite);
+      if (postBlock) {
+        rec.status = "environment";
+        rec.environment = postBlock;
+        rec.final_page = postSetupSite ? { url: postSetupSite.url, title: postSetupSite.title } : null;
+        rec.final_page_text = postSetupSite?.text ?? "";
+      } else {
+        rec.status = "setup_failed";
+      }
       rec.errors.push(`setup: ${e.message}`);
     }
 
     for (const line of rec.setup) log(`${task.id} setup: ${line}`);
 
-    if (rec.status === "setup_failed") {
+    if (rec.status === "setup_failed" || rec.status === "environment") {
       const shot = join(outDir, `${task.id}-page.png`);
       await rp.screenshot(pageSid, shot).catch(() => {}); rec.screenshots.push(shot);
 
@@ -273,7 +397,11 @@ export async function runJob({ task, model, outDir, capMs = 240000, log = () => 
 
     if (dryRun) {
       rec.status = "dry_run_ok";
-      rec.dry = { panel: await evalIn(ps, PANEL_PROBE), modelLabel: await evalIn(ps, "document.querySelector('#model-name')?.textContent ?? ''") };
+      rec.dry = {
+        panel: await evalIn(ps, PANEL_PROBE),
+        modelLabel: await evalIn(ps, "document.querySelector('#model-name')?.textContent ?? ''"),
+        pageState: await evalIn(pageSid, PAGE_STATE_PROBE).catch(() => null),
+      };
       await rp.screenshot(ps, join(outDir, `${task.id}-dry.png`)).catch(() => {});
       await rp.screenshot(pageSid, join(outDir, `${task.id}-dry-page.png`)).catch(() => {});
 
@@ -327,7 +455,13 @@ export async function runJob({ task, model, outDir, capMs = 240000, log = () => 
 
     const askedBefore = await evalIn(ps, "document.querySelectorAll('#messages .msg.user').length");
 
-    if (selected) rec.typed_prompt = task.prompt.replace(/^（[^）]*）\s*/, "");
+    if (selected) {
+      rec.typed_prompt = task.prompt.replace(/^（[^）]*）\s*/, "");
+      const pt = (await findReadingInput().catch(() => null)) ?? cardInputPoint;
+      if (pt) {
+        for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await rp.cdp.send("Input.dispatchMouseEvent", { type, x: pt.x, y: pt.y, button: "left", clickCount: 1 }, pageSid);
+      }
+    }
     else await rp.click(ps, "#input");
     await rp.typeText(inputSid, rec.typed_prompt ?? task.prompt);
     await sleep(200);
@@ -540,27 +674,40 @@ export async function runJob({ task, model, outDir, capMs = 240000, log = () => 
       if (r?.state === "error") rec.errors.push(`reading error: ${r.error}`);
     }
 
+    let captureSid = pageSid;
     try {
       const tabs = (await rp.targets()).filter((x) => x.type === "page" && !x.url.startsWith("chrome-extension://"));
-      rec.final_page = { url: (await evalIn(pageSid, "location.href").catch(() => null)) ?? blank.url, title: await evalIn(pageSid, "document.title").catch(() => null), tabs: tabs.map((x) => ({ url: x.url, title: x.title })) };
+      const initialAlive = tabs.some((x) => x.targetId === blank.targetId);
+      if (!initialAlive && tabs.length) {
+        captureSid = await rp.attach(tabs[0].targetId).catch(() => null);
+      } else if (!initialAlive) {
+        captureSid = null;
+      }
+      rec.final_page = {
+        url: (captureSid ? await evalIn(captureSid, "location.href").catch(() => null) : null) ?? tabs[0]?.url ?? blank.url,
+        title: (captureSid ? await evalIn(captureSid, "document.title").catch(() => null) : null) ?? tabs[0]?.title ?? null,
+        tabs: tabs.map((x) => ({ url: x.url, title: x.title })),
+      };
       rec.page_changed = rec.final_page.url !== task.site_url;
-      rec.environment = siteBlock(await observeSite());
-      rec.final_page_text = await Promise.race([
-        evalIn(pageSid, `(()=>{const f=[...document.querySelectorAll('input,select,textarea')].filter(e=>e.type!=='hidden'&&e.type!=='password').slice(0,80).map(e=>(e.name||e.id||e.type)+'='+(e.type==='checkbox'||e.type==='radio'?e.checked:(e.tagName==='SELECT'?(e.selectedOptions[0]?.text??''):e.value))).join('; ');return (document.body?.innerText??'').slice(0,30000)+(f?'\\n[form fields] '+f:'')})()`),
-        sleep(5000).then(() => null)]).catch(() => null);
+      rec.environment = initialAlive ? siteBlock(await observeSite()) : null;
+      rec.final_page_text = captureSid ? await Promise.race([
+        evalIn(captureSid, `(()=>{const f=[...document.querySelectorAll('input,select,textarea')].filter(e=>e.type!=='hidden'&&e.type!=='password').slice(0,80).map(e=>(e.name||e.id||e.type)+'='+(e.type==='checkbox'||e.type==='radio'?e.checked:(e.tagName==='SELECT'?(e.selectedOptions[0]?.text??''):e.value))).join('; ');return (document.body?.innerText??'').slice(0,30000)+(f?'\\n[form fields] '+f:'')})()`),
+        sleep(5000).then(() => null)]).catch(() => null) : null;
+      rec.page_state = captureSid ? await Promise.race([evalIn(captureSid, PAGE_STATE_PROBE), sleep(5000).then(() => null)]).catch(() => null) : null;
 
       if (pageB) rec.final_page_text = `[tab 1] ${rec.final_page_text ?? ""}\n\n[tab 2] ${await evalIn(pageB, "(document.body?.innerText ?? '').slice(0, 15000)").catch(() => "")}`;
 
-      if (task.interject) {
+      if (task.interject && captureSid) {
         for (const x of pendingInterjections.filter((y) => !y.done)) rec.interjections.push({ kind: x.kind ?? (x.stop ? "stop" : "text"), text: x.text ?? null, missed: true });
-        rec.page_log = await evalIn(pageSid, "JSON.parse(localStorage.getItem('duplexLog') || 'null')").catch(() => null);
+        rec.page_log = await evalIn(captureSid, "JSON.parse(localStorage.getItem('duplexLog') || 'null')").catch(() => null);
       }
     } catch (e) { rec.errors.push(`final page: ${e.message}`); }
 
-    if (task.before_turns || task.memory_check) {
+    if (task.before_turns || task.memory_check || task.category === "memory_skill" || task.checks?.memory) {
       const memory = await evalIn(ps, `new Promise((ok) => { const q = indexedDB.open("sideagent-memory"); q.onsuccess = () => { const g = q.result.transaction("kv").objectStore("kv").get("memories"); g.onsuccess = () => ok(g.result ?? null); g.onerror = () => ok(null); }; q.onerror = () => ok(null); })`).catch(() => null);
       const doc = memory ? JSON.parse(memory) : null;
       const entries = (doc?.entries ?? []).filter((e) => e.status === "active").map((e) => ({ kind: e.kind, scope: e.scope, text: e.text }));
+      rec.memory_entries = entries;
       const dst = join(outDir, `${task.id}.memory.json`);
       writeFileSync(dst, JSON.stringify(entries, null, 1));
       rec.downloads.push({ kind: "memory store after the run (active entries)", name: "memory.json", path: dst, bytes: statSync(dst).size });
@@ -587,7 +734,7 @@ export async function runJob({ task, model, outDir, capMs = 240000, log = () => 
       if (html) writeFileSync(join(outDir, `${task.id}-panel.html`), html);
     }
     const pagePng = join(outDir, `${task.id}-page.png`), panelPng = join(outDir, `${task.id}-panel.png`), shot = join(outDir, `${task.id}.png`);
-    await rp.screenshot(pageSid, pagePng).catch((e) => rec.errors.push(`page screenshot: ${e.message}`));
+    if (captureSid) await rp.screenshot(captureSid, pagePng).catch((e) => rec.errors.push(`page screenshot: ${e.message}`));
     await rp.screenshot(ps, panelPng).catch(() => {});
 
     try {
@@ -665,6 +812,8 @@ export async function runJob({ task, model, outDir, capMs = 240000, log = () => 
       const src = join(rp.dirs.downloads, f);
 
       if (f.endsWith(".crdownload") || !statSync(src).isFile()) continue;
+      const head = readFileSync(src).subarray(0, 128).toString("utf8");
+      if (/^download(?:\s*\(\d+\))?$/.test(f) && head.includes('"by-your-side-memory-backup"')) continue;
       const dst = join(outDir, `${task.id}.dl.${f}`);
       copyFileSync(src, dst);
       rec.downloads.push({ kind: "browser", name: f, path: dst, bytes: statSync(src).size });

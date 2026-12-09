@@ -33,8 +33,9 @@ for(const advancing of [true,false]){
  try{
   panel=await rp.attach(await rp.openSidePanel());await rp.evaluate(panel,`chrome.storage.local.set(${JSON.stringify({inproc_model_config:{provider:'custom',modelId:'fixture',baseUrl:model.baseUrl},'inproc_cred:custom':{type:'api_key',key:'fixture'}})}).then(()=>true)`);
   await until(()=>rp.evaluate(panel,`document.querySelector('#send-btn')?.disabled===false`),60000,'ready');
-  await rp.click(panel,'#input');await rp.typeText(panel,task);await rp.pressEnter(panel);
+  await rp.focusForTyping(panel,'#input');await rp.typeText(panel,task);await rp.pressEnter(panel);
   await until(async()=>{const t=await rp.evaluate(panel,tracesExpr) as Array<{type:string;data:{status?:string}}>;return t.some(x=>x.type==='goal_check'&&['done','open','needs_user','blocked'].includes(x.data.status??''));},90000,'settled');
+  await until(()=>rp.evaluate(panel,`!document.querySelector('.msg.assistant[data-revealing]')`),10000,'revealed');
   const text=String(await rp.evaluate(panel,`[...document.querySelectorAll('.msg.assistant')].map(x=>x.innerText).join(' | ')`));
   const continued=model.requests.filter(r=>r.rule==='[GOAL CHECK]').length;
   evidence.push({advancing,visited:[...visited],continued,text});

@@ -2215,7 +2215,7 @@ details.run-steps.done .chip.error { background: transparent; }
   --appearance-glyph: 20px;
 }
 
-.msg.assistant.markdown {
+:is(.msg.assistant.markdown, .markdown.reading-specimen) {
   font-family: var(--reading-font);
   font-size: var(--reading-size);
   line-height: var(--reading-line);
@@ -2224,28 +2224,28 @@ details.run-steps.done .chip.error { background: transparent; }
   word-break: break-word;
   overflow-wrap: anywhere;
 }
-.msg.assistant.markdown h1,
-.msg.assistant.markdown h2 { font-size:calc(var(--reading-size) * var(--reading-heading)); line-height:1.5; font-weight:600; letter-spacing:0; margin:18px 0 9px; text-wrap:balance; }
-.msg.assistant.markdown h3,
-.msg.assistant.markdown h4 { font-size:var(--reading-subhead); line-height:1.55; font-weight:600; margin:18px 0 9px; text-wrap:balance; }
-.msg.assistant.markdown p { margin:0 0 var(--reading-para-gap); }
-.msg.assistant.markdown > p { text-indent:var(--reading-indent); }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) h1,
+:is(.msg.assistant.markdown, .markdown.reading-specimen) h2 { font-size:calc(var(--reading-size) * var(--reading-heading)); line-height:1.5; font-weight:600; letter-spacing:0; margin:18px 0 9px; text-wrap:balance; }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) h3,
+:is(.msg.assistant.markdown, .markdown.reading-specimen) h4 { font-size:var(--reading-subhead); line-height:1.55; font-weight:600; margin:18px 0 9px; text-wrap:balance; }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) p { margin:0 0 var(--reading-para-gap); }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) > p { text-indent:var(--reading-indent); }
 .msg.assistant.markdown p:has(+ .answer-actions) { margin-bottom: 0; }
-.msg.assistant.markdown > :first-child { margin-top:0; }
-.msg.assistant.markdown > :last-child { margin-bottom:0; }
-.msg.assistant.markdown strong { font-weight:600; }
-.msg.assistant.markdown ul,
-.msg.assistant.markdown ol { margin:6px 0 12px; padding-left:22px; }
-.msg.assistant.markdown li { margin:var(--reading-list-gap) 0; line-height:calc(var(--reading-line) + .05); }
-.msg.assistant.markdown a { color:var(--accent); overflow-wrap:anywhere; word-break:break-word; text-decoration:var(--reading-link); text-underline-offset:3px; }
-.msg.assistant.markdown blockquote { margin:8px 0 12px; padding:2px 12px; border-left:3px solid var(--border); color:var(--text-2); }
-.msg.assistant.markdown table { display:block; max-width:100%; overflow-x:auto; font-size:var(--reading-small); border-collapse:collapse; }
-.msg.assistant.markdown th,
-.msg.assistant.markdown td { padding:7px 9px; line-height:1.7; }
-.msg.assistant.markdown code,
-.msg.assistant.markdown pre,
-.msg.assistant.markdown pre code,
-.msg.assistant.markdown kbd { font-family:var(--reading-code); font-size:var(--reading-small); }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) > :first-child { margin-top:0; }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) > :last-child { margin-bottom:0; }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) strong { font-weight:600; }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) ul,
+:is(.msg.assistant.markdown, .markdown.reading-specimen) ol { margin:6px 0 12px; padding-left:22px; }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) li { margin:var(--reading-list-gap) 0; line-height:calc(var(--reading-line) + .05); }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) a { color:var(--accent); overflow-wrap:anywhere; word-break:break-word; text-decoration:var(--reading-link); text-underline-offset:3px; }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) blockquote { margin:8px 0 12px; padding:2px 12px; border-left:3px solid var(--border); color:var(--text-2); }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) table { display:block; max-width:100%; overflow-x:auto; font-size:var(--reading-small); border-collapse:collapse; }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) th,
+:is(.msg.assistant.markdown, .markdown.reading-specimen) td { padding:7px 9px; line-height:1.7; }
+:is(.msg.assistant.markdown, .markdown.reading-specimen) code,
+:is(.msg.assistant.markdown, .markdown.reading-specimen) pre,
+:is(.msg.assistant.markdown, .markdown.reading-specimen) pre code,
+:is(.msg.assistant.markdown, .markdown.reading-specimen) kbd { font-family:var(--reading-code); font-size:var(--reading-small); }
 
 .answer-actions {
   display: flex;
@@ -2315,7 +2315,9 @@ details.run-steps.done .chip.error { background: transparent; }
 #reading-settings-close { width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-secondary); cursor: pointer; }
 #reading-settings-close:hover { background: var(--content-subtle); color: var(--text-primary); }
 #reading-settings-close svg { width: 15px; height: 15px; }
-.msg.assistant.markdown.reading-specimen {
+.markdown.reading-specimen {
+  align-self: stretch;
+  max-width: 100%;
   flex: 0 1 auto;
   min-height: 96px;
   max-height: 34vh;

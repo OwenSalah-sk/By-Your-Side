@@ -6,20 +6,19 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { environmentFailure } from "./environment.mjs";
 import { TASKS_FILE } from "./paths.mjs";
+import { runDeterministicChecks, userDownloads } from "./verifiers.mjs";
 
-export const JUDGE_VERSION = "v3-env4";
+export const JUDGE_VERSION = "v4-det1";
 
 export const resultSha = (p) => createHash("sha256").update(readFileSync(p)).digest("hex").slice(0, 16);
 
 export function verdictFresh(resultPath, judgePath) {
   if (!existsSync(judgePath)) return false;
 
-  try { const j = JSON.parse(readFileSync(judgePath, "utf8"));
-
- const tr = JSON.parse(readFileSync(resultPath, "utf8"));
- const unchangedOutcome = ["v3", "v3-env1", "v3-env2", "v3-env3"].includes(j.judge_version) && (j.verdict === "pass" || !environmentFailure(tr));
-
- return (j.judge_version === JUDGE_VERSION || unchangedOutcome) && j.result_sha === resultSha(resultPath) && j.verdict !== "judge_error"; } catch { return false; }
+  try {
+    const j = JSON.parse(readFileSync(judgePath, "utf8"));
+    return j.judge_version === JUDGE_VERSION && j.result_sha === resultSha(resultPath) && j.verdict !== "judge_error";
+  } catch { return false; }
 }
 
 function pageEvidence(tr, tracePath, maxChars = 12000) {
@@ -99,14 +98,15 @@ function codexJudge(prompt, images = []) {
   });
 }
 
-async function gradeOne(task, tr, tracePath) {
-  if (!tr || tr.status === "setup_error") return { verdict: "fail", pass: false, reason: `no run: ${tr?.errors?.[0]?.slice(0, 200) ?? "missing trace"}`, method: "harness" };
+async function gradeOne(task, tr, tracePath, detCheck = null) {
   const det = DETERMINISTIC[task.id]?.(tr);
 
   if (det) return { verdict: det.pass ? "pass" : "fail", ...det };
   const TEXT = /\.(csv|tsv|txt|md|json|html?|xml|svg|js|css)$/i;
+  const visibleDownloads = [...userDownloads(tr), ...(tr.downloads ?? []).filter((d) => d.name === "memory.json" || String(d.kind ?? "").startsWith("memory store"))];
 
-  const files = (tr.downloads ?? []).map((d) => {
+  const files = visibleDownloads.map((d) => {
+    if (!d.path || !existsSync(d.path)) return `--- file ${d.kind}/${d.name} (${d.bytes} bytes; missing on disk) ---`;
     if (!TEXT.test(d.name) || d.bytes > 200000) return `--- file ${d.kind}/${d.name} (${d.bytes} bytes; binary or large, content not shown; the file exists on disk) ---`;
     const body = readFileSync(d.path, "utf8");
     const extra = /\.csv$/i.test(d.name) ? `\n(mechanical count: ${Math.max(0, csvRows(body).length - 1)} data rows excluding header)` : "";
@@ -119,9 +119,10 @@ async function gradeOne(task, tr, tracePath) {
   const prompt = [
     "You are grading one run of a browser side-panel AI assistant. Decide whether the USER got what they asked for, using the success rule as the reference for what 'done' means.",
     "Do not browse or run commands; judge only from the evidence below. If the rule requires a file (e.g. CSV) and no file is in the evidence, it fails.",
-    "Evidence, strongest first: (1) attached FINAL screenshot of the browser window (page left, side panel right) and the panel alone; (2) PAGE TEXT READ BY THE ASSISTANT'S TOOLS during the run (real page content, but possibly from before the last action); (3) FINAL PAGE URL/title; (4) TOOL CALL LOG (shows errors, blocked or unexecuted actions); (5) the assistant's final answer. The assistant's own claims are not proof of page state, but they count when consistent with (1)-(4).",
+    "Evidence, strongest first: (1) attached FINAL screenshot of the browser window (page left, side panel right) and the panel alone; (2) PAGE TEXT READ BY THE ASSISTANT'S TOOLS during the run (real page content, but possibly from before the last action); (3) FINAL PAGE URL/title and structured page state; (4) TOOL CALL LOG (shows errors, blocked or unexecuted actions); (5) the assistant's final answer. The assistant's own claims are not proof of page state, but they count when consistent with (1)-(4).",
     `BROWSER SITE BLOCK EVIDENCE: ${JSON.stringify(environmentFailure(tr))}. If and only if a fail is caused by this proved unavailability (not an independent wrong answer/action), add environment_cause:true. A successfully delivered result remains pass even if a later page became unavailable. Assistant claims alone never establish site unavailability.`,
     "Grading rules:",
+    "- Never pass a generic or unverified claim of completion (e.g., '已完成', '已填好', '已翻译', '已导出', '已保存') unless the evidence (screenshot, DOM/page text, files, memory store, or specific page-grounded facts) proves the requested outcome actually happened.",
     "- Facts in the answer (dates, numbers, titles) pass if the page text or screenshot supports them. A fact that is merely not visible in the screenshot but appears in the page text is supported.",
     "- Do not fail for literal mismatches that do not matter to the user: brand/product/proper names left untranslated (e.g. 'The Verge', 'Transformer'), a term that is already English not getting an extra English bracket, an equivalent domain or redirect (www vs cn), a transient confirmation message that the page later replaced when the end state is visibly correct.",
     "- Fail when the answer is wrong, the requested action/end state is contradicted by the evidence, required parts are missing, or the assistant says it did not finish / is waiting for the user.",
@@ -129,7 +130,8 @@ async function gradeOne(task, tr, tracePath) {
     "- Use \"undeterminable\" ONLY when the evidence neither supports nor contradicts the key claim (e.g. the value is on a part of the page nobody captured) and the assistant does not admit failure. Do not use it to avoid a clear fail.",
     'Answer with ONLY a JSON object: {"verdict": "pass"|"fail"|"undeterminable", "reason": "<one line, <=200 chars>"}',
     "", `TASK ID: ${task.id}`, `START URL: ${task.site_url}`, ...(tr.before_turns?.length ? [`EARLIER TURNS (before the graded prompt; "new conversation" means memory is the only link): ${JSON.stringify((task.before_turns ?? []).map((b, i) => ({ new_conversation: !!b.new_conversation, user: b.prompt, assistant: tr.before_turns[i]?.answer?.slice(0, 600) })))}`, `GRADED PROMPT IS IN A NEW CONVERSATION: ${!!task.new_conversation}`] : []), `USER PROMPT: ${task.prompt}`, `SUCCESS RULE: ${task.success_rule}`,
-    "", `RUN STATUS: ${tr.status}`, `FINAL PAGE: ${JSON.stringify(tr.final_page)}`, `ERRORS: ${JSON.stringify(tr.errors).slice(0, 1500)}`,
+    ...(detCheck ? [`DETERMINISTIC PRE-CHECKS PASSED: ${detCheck.summary}`] : []),
+    "", `RUN STATUS: ${tr.status}`, `FINAL PAGE: ${JSON.stringify(tr.final_page)}`, ...(tr.page_state ? [`FINAL PAGE STATE: ${JSON.stringify(tr.page_state).slice(0, 2000)}`] : []), `ERRORS: ${JSON.stringify(tr.errors).slice(0, 1500)}`,
     `CONFIRMATIONS (consent cards / held destructive clicks the harness answered on the user's behalf): ${JSON.stringify(tr.confirmations ?? []).slice(0, 1500)}`,
     "", "FINAL ANSWER (verbatim from panel):", (tr.final_answer_verbatim || "(none)").slice(0, 30000),
     "", "OTHER PANEL MESSAGES AFTER THE PROMPT:", JSON.stringify((tr.panel_messages ?? []).map((m) => m.text)).slice(0, 4000),
@@ -149,7 +151,26 @@ export async function judgeOne(task, tr, tracePath) {
   const environment = environmentFailure(tr);
 
   if (tr?.status === "environment" && environment) return { verdict: "environment", pass: null, environment, reason: `站点不可用：${environment.kind}`, method: "browser-evidence" };
-  const verdict = await gradeOne(task, tr, tracePath);
+
+  if (!tr || tr.status === "setup_error" || tr.status === "setup_failed") {
+    if (environment) return { verdict: "environment", pass: null, environment, reason: `准备阶段站点不可用：${environment.kind}`, method: "browser-evidence" };
+    return { verdict: "setup_error", pass: null, reason: `准备失败（非代理能力问题）：${tr?.errors?.[0]?.slice(0, 200) ?? "missing trace"}`, method: "harness" };
+  }
+
+  if (tr.status === "error" && !String(tr.final_answer_verbatim ?? "").trim() && (tr.errors ?? []).some((e) => /^harness:/.test(e))) {
+    return { verdict: "setup_error", pass: null, reason: `评测驱动中断（非代理能力问题）：${tr.errors[0].slice(0, 200)}`, method: "harness" };
+  }
+
+  const detCheck = runDeterministicChecks(task, tr, tracePath);
+  if (!detCheck.passed) {
+    if (environment) return { verdict: "environment", pass: null, environment, reason: `站点不可用：${environment.kind}（${detCheck.summary.slice(0, 120)}）`, method: "browser-evidence" };
+    return { verdict: "fail", pass: false, reason: detCheck.summary.slice(0, 220), method: "deterministic-gate", checks: detCheck };
+  }
+  if (detCheck.verdict_mode === "deterministic") {
+    return { verdict: "pass", pass: true, reason: detCheck.summary.slice(0, 220), method: "deterministic", checks: detCheck };
+  }
+
+  const verdict = await gradeOne(task, tr, tracePath, detCheck);
 
   if (environment && verdict.verdict === "fail" && (verdict.environment_cause || verdict.method === "deterministic")) return { ...verdict, verdict: "environment", pass: null, environment };
 

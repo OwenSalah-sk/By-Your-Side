@@ -72,7 +72,7 @@ try {
   for (const name of expectUnsupported ? ["read"] : ["read", ...chosen.map(([name]) => name), "program"]) {
     await rp.click(panel, "#conversation-new"); await until(() => rp!.evaluate(panel, idle), 10_000, "新对话就绪");
     const at = toolMessages.length;
-    await rp.click(panel, "#input"); await rp.typeText(panel, `只读场景【${name}】`); await rp.pressEnter(panel);
+    await rp.focusForTyping(panel, "#input"); await rp.typeText(panel, `只读场景【${name}】`); await rp.pressEnter(panel);
     await until(() => rp!.evaluate(panel, `[...document.querySelectorAll(".msg.assistant")].some(e=>e.textContent.includes(${JSON.stringify(`完成【${name}】`)}))`), 30_000, `${name} 任务结束`);
     const messages = toolMessages.slice(at);
     const message = messages.find(m => expectUnsupported ? m.includes("请升级 Chrome 155") : name === "read" ? m.includes('"rawCdp"') : m.includes("JS 只允许读取页面"));
@@ -88,7 +88,7 @@ try {
   let dedicatedPass = false;
   if (readPass && !requested) {
     await rp.click(panel, "#conversation-new"); await until(() => rp!.evaluate(panel, idle), 10_000, "新对话就绪");
-    await rp.click(panel, "#input"); await rp.typeText(panel, "专用发送检查"); await rp.pressEnter(panel);
+    await rp.focusForTyping(panel, "#input"); await rp.typeText(panel, "专用发送检查"); await rp.pressEnter(panel);
     await until(() => rp!.evaluate(panel, '!!document.querySelector(".send-confirm[data-state=open] .send-confirm-yes")'), 30_000, "专用发送确认卡");
     await sleep(1000);
     const held = requests.length === 0;

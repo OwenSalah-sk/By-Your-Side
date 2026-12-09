@@ -2131,8 +2131,10 @@ messagesEl.addEventListener("scroll", () => {
   if (followScrollTop >= 0 && Math.abs(top - followScrollTop) <= 1.5) followScrollTop = -1;
   else {
     const next = seenBottom() - top - messagesEl.clientHeight < 40 && (top >= lastScrollTop || atEnd);
+    const scrolledUp = top < lastScrollTop - 1 && !atEnd;
 
-    if (next || userScrolling()) pinned = next;
+    if (next || userScrolling() || scrolledUp) pinned = next;
+    if (!pinned) cancelScrollGlide();
   }
   lastScrollTop = top;
   toBottomBtn.hidden = pinned;

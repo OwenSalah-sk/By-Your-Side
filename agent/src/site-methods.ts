@@ -10,13 +10,15 @@ interface MethodRuntime {
   check(): void;
 }
 
+// WHY: 站点方法通过只读 js（Runtime.evaluate throwOnSideEffect）读取页面，Chrome 158 会拒绝 new URL、Element.matches、Element.closest 与 performance.getEntriesByType。
 const READ_X_POST = String.raw`(() => {
   const id = location.pathname.match(/^\/[^/]+\/status\/(\d+)(?:\/|$)/)?.[1];
   if (!id) return { status: 'unavailable', reason: 'Open a specific post first.', url: location.href };
   const articles = [...document.querySelectorAll('article[data-testid="tweet"]')];
   const article = articles.find(article => {
-    const link = article.querySelector('time')?.closest('a[href]');
-    return link && new URL(link.href, location.href).pathname.match(/\/status\/(\d+)(?:\/|$)/)?.[1] === id;
+    let link = article.querySelector('time');
+    while (link && !(link.tagName === 'A' && link.hasAttribute('href'))) link = link.parentElement;
+    return link && String(link.pathname || '').match(/\/status\/(\d+)(?:\/|$)/)?.[1] === id;
   });
   if (!article) return { status: 'unavailable', reason: 'The requested post is not rendered. It may require sign-in or may be unavailable.', url: location.href, postId: id };
   const text = article.querySelector('[data-testid="tweetText"]')?.innerText ?? '';
@@ -34,11 +36,15 @@ const READ_FLOMO = String.raw`(() => {
   const editor = document.querySelector('#fl_editor .tiptap');
   const memos = [...document.querySelectorAll('.memos-list .memo')].map(memo => {
     const link = memo.querySelector('a[href*="memo_id="]');
-    return { id: link ? new URL(link.href, location.href).searchParams.get('memo_id') : null, text: (memo.querySelector('.richText') ?? memo).innerText.trim() };
+    const href = link ? (link.getAttribute('href') || link.href || '') : '';
+    const match = href.match(/[?&]memo_id=([^&#]+)/);
+    let id = null;
+    if (match) { try { id = decodeURIComponent(match[1].replace(/\+/g, ' ')); } catch { id = match[1]; } }
+    return { id, text: (memo.querySelector('.richText') ?? memo).innerText.trim() };
   }).filter(memo => memo.id);
   const bar = document.querySelector('#fl_editor .pin-right');
   const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  const index = bar ? [...bar.children].findIndex(el => el.matches('svg.saveBtn') && visible(el)) : -1;
+  const index = bar ? [...bar.children].findIndex(el => el.localName === 'svg' && el.classList.contains('saveBtn') && visible(el)) : -1;
   return { editor: !!editor, refused: /^(?:403|401|429)\b|forbidden|denied/i.test(document.title), signedOut: /login|signin/i.test(location.pathname) || !!document.querySelector('a[href*="login"], form [type="password"]'), memos, save: index >= 0 ? '#fl_editor .pin-right > :nth-child(' + (index + 1) + ')' : null };
 })()`;
 
@@ -110,7 +116,8 @@ export async function runSiteMethod(params: Fields, runtime: MethodRuntime): Pro
     const query = params.query.trim();
     const url = new URL(method.site === "youtube" ? "https://www.youtube.com/results" : method.site === "bilibili" ? "https://search.bilibili.com/all" : "https://x.com/search");
     url.searchParams.set(method.site === "youtube" ? "search_query" : method.site === "bilibili" ? "keyword" : "q", query);
-    const navigation = await call("navigate", { tabId, url: url.href });
+    // WHY: bilibili.search 从 www.bilibili.com 跨子域跳到 search.bilibili.com；不传 inPlace 会被 keepUserPage 另开后台页，导致后续 snapshot 仍读原页。
+    const navigation = await call("navigate", { tabId, url: url.href, inPlace: true });
     if (["timeout", "error_page", "download"].includes(String(navigation?.readiness))) return { ...base, status: "unavailable", reason: "The search page did not load normally.", navigation };
     const page = await call("snapshot", { tabId });
     const actual = typeof page?.url === "string" ? new URL(page.url) : null;
@@ -146,8 +153,13 @@ export async function runSiteMethod(params: Fields, runtime: MethodRuntime): Pro
   await unchanged();
   if (body?.ok !== true || typeof body.text !== "string") return { ...base, status: "unavailable", reason: "The player's caption URL could not be read.", httpStatus: body?.status, evidence: result.text };
   if (method.site === "youtube" && !String(body.text).trim()) {
-    const own = await call("js", { tabId, code: `(() => [...performance.getEntriesByType("resource")].map(e => e.name).filter(u => { try { const q = new URL(u).searchParams; return new URL(u).pathname === "/api/timedtext" && q.get("v") === ${JSON.stringify(String(result.videoId))} && q.get("lang") === ${JSON.stringify(String(track.lang))} && q.has("pot"); } catch { return false; } }).pop() ?? null)()` });
-    const ownUrl = typeof own?.value === "string" && /^https:\/\/www\.youtube\.com\/api\/timedtext\?/.test(own.value) ? own.value : null;
+    const timedtext = Array.isArray(result.timedtextUrls) ? result.timedtextUrls.filter((u): u is string => typeof u === "string") : [];
+    const ownUrl = timedtext.filter(u => {
+      try {
+        const parsed = new URL(u);
+        return parsed.origin === "https://www.youtube.com" && parsed.pathname === "/api/timedtext" && parsed.searchParams.get("v") === String(result.videoId) && parsed.searchParams.get("lang") === String(track.lang) && parsed.searchParams.has("pot"); // WHY: hardcode-ok 仅允许从 YouTube 播放器自己的官方 timedtext 地址读取字幕。
+      } catch { return false; }
+    }).pop() ?? null;
     if (!ownUrl) return { ...base, status: "unavailable", language: track.lang, automatic: track.auto === true, videoId: result.videoId, available, reason: "YouTube returned an empty caption body for this track. It loads once this track's captions (CC) have been turned on in the player; ask the user to turn them on, or turn them on only if the user asked you to operate the player." };
     body = await call("fetch", { url: ownUrl, method: "GET" });
     await unchanged();

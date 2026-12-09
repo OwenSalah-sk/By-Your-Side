@@ -670,25 +670,44 @@ class Reveal {
   }
 
   private renderCodeSlot(index: number, slot: MountedSlot, block: StreamBlock, now: number, isLive: boolean): void {
-    const repaired = isLive ? repairStreamingTail(block.raw).text : block.raw;
+    const codeLive = isLive && !block.frozen;
+    const repaired = codeLive ? repairStreamingTail(block.raw).text : block.raw;
 
     if (!repaired.trim()) return;
     const parsed = parseCodeFence(repaired);
 
     if (!parsed) {
-      this.renderProseSlot(index, slot, block, repaired, "", now, isLive);
+      this.renderProseSlot(index, slot, block, repaired, "", now, codeLive);
 
       return;
     }
     const { lang, code } = parsed;
+    const isMermaid = lang.toLowerCase() === "mermaid";
+
+    // WHY: 流式阶段的 Mermaid 源码尚未闭合，不能提前交给 withMermaidDiagrams 冻结成残图；等围栏收尾后再整块转成图表与折叠源码。
+    if (isMermaid && !codeLive) {
+      const nodes = topNodes(this.opts.render(repaired), this.el);
+
+      this.mountSlotNodes(index, slot, nodes);
+      const renderedCode = findCodeElement(slot.nodes);
+
+      if (renderedCode) this.scheduleCodeHighlight(slot, renderedCode, code, lang, now, true);
+      slot.lastCodeText = code;
+      slot.repaired = repaired;
+      slot.visibleLen = code.length;
+
+      return;
+    }
+
     let codeEl = findCodeElement(slot.nodes);
     let created = false;
 
     if (!codeEl) {
       created = true;
-      const nodes = topNodes(this.opts.render(repaired), this.el);
+      const initial = isMermaid ? "```mermaid\n\n```" : repaired;
+      const nodes = topNodes(this.opts.render(initial), this.el);
 
-      if (isLive) for (const n of nodes) if (n instanceof HTMLElement) n.classList.add("stream-block-enter");
+      if (codeLive) for (const n of nodes) if (n instanceof HTMLElement) n.classList.add("stream-block-enter");
       this.mountSlotNodes(index, slot, nodes);
       codeEl = findCodeElement(slot.nodes);
     }
@@ -710,7 +729,7 @@ class Reveal {
     slot.lastCodeText = code;
     slot.repaired = repaired;
     slot.visibleLen = code.length;
-    this.scheduleCodeHighlight(slot, codeEl, code, lang, now, !isLive || created || appended.includes("\n"));
+    this.scheduleCodeHighlight(slot, codeEl, code, lang, now, !codeLive || created || appended.includes("\n"));
   }
 
   private scheduleCodeHighlight(

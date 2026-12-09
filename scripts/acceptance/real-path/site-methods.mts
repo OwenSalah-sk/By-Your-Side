@@ -93,8 +93,8 @@ try {
     await rp.cdp.send("Page.bringToFront", {}, work);
     await rp.click(panel, "#conversation-new");
     await until(() => rp.evaluate(panel, ready), 20_000, "新会话就绪");
-    await rp.click(panel, "#input"); await rp.typeText(panel, `网站方法 ${c.id}`); await rp.pressEnter(panel);
-    await until(async () => await rp.evaluate(panel, `document.querySelector("#messages")?.textContent.includes("本次记录结束")`), 45_000, c.id + " 侧栏交付");
+    await rp.focusForTyping(panel, "#input"); await rp.typeText(panel, `网站方法 ${c.id}`); await rp.pressEnter(panel);
+    await until(async () => await rp.evaluate(panel, `[...document.querySelectorAll(".msg.assistant:not([data-revealing])")].some(m=>m.textContent.includes("本次记录结束"))`), 45_000, c.id + " 侧栏交付");
     const text = String(await rp.evaluate(panel, '[...document.querySelectorAll(".msg.assistant")].map(m=>m.textContent).join("\\n")'));
     check(c.id + " 结果", text.includes(c.expected) && (c.also ?? []).every(part => text.includes(part)) && (!c.absent || !text.includes(c.absent)), { text: text.slice(0, 2200) });
     const actualUrl = String(await rp.evaluate(work, "location.href"));

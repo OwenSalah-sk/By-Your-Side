@@ -13,6 +13,15 @@ export function memoryFingerprint(entry: MemoryEntry): string {
   return JSON.stringify([entry.id, entry.version, entry.text, entry.scope, entry.kind, entry.status, entry.validity, entry.notOnHosts, entry.experience, entry.createdAt, entry.updatedAt]);
 }
 
+// WHY: 向量嵌入只由文本内容决定；站内禁用（notOnHosts）等权限由检索期过滤校验。分离内容指纹可避免切换网站停用后误删重建向量并丢失即时召回。
+function taskContentFingerprint(task: TaskHistoryEntry): string {
+  return JSON.stringify([task.id, task.goal, task.revisions, task.summary, task.done ?? "", task.unfinished, task.endedAt]);
+}
+
+function memoryContentFingerprint(entry: MemoryEntry): string {
+  return JSON.stringify([entry.id, entry.version, entry.text, entry.experience?.topic ?? "", entry.createdAt]);
+}
+
 interface SemanticAdapter {
   warmup(): Promise<void>;
   replace(documents: SemanticDocument[], canWrite: () => boolean): Promise<void>;
@@ -22,6 +31,7 @@ interface SemanticAdapter {
 export class BackgroundSemanticIndex implements SemanticMemoryIndex {
   private tasks: TaskHistoryEntry[] = [];
   private documents: SemanticDocument[] = [];
+  private currentFingerprints = new Map<string, string>();
   private wanted = "";
   private revision = "";
   private phase: "cold" | "building" | "idle" = "cold";
@@ -30,10 +40,15 @@ export class BackgroundSemanticIndex implements SemanticMemoryIndex {
 
   async sync(entries: MemoryEntry[], tasks?: TaskHistoryEntry[]): Promise<void> {
     if (tasks !== undefined) this.tasks = tasks;
+    const activeEntries = entries.filter(entry => entry.status === "active");
     this.documents = [
-      ...entries.filter(entry => entry.status === "active").map(entry => ({ kind: "memory" as const, id: entry.id, fingerprint: memoryFingerprint(entry), version: entry.version, text: [entry.experience?.topic ?? "", entry.text].join("\n"), createdAt: entry.createdAt })),
-      ...this.tasks.map(task => ({ kind: "task" as const, id: task.id, fingerprint: taskFingerprint(task), text: [task.goal, ...task.revisions, task.summary, task.done ?? "", ...task.unfinished].join("\n"), createdAt: task.endedAt })),
+      ...activeEntries.map(entry => ({ kind: "memory" as const, id: entry.id, fingerprint: memoryContentFingerprint(entry), version: entry.version, text: [entry.experience?.topic ?? "", entry.text].join("\n"), createdAt: entry.createdAt })),
+      ...this.tasks.map(task => ({ kind: "task" as const, id: task.id, fingerprint: taskContentFingerprint(task), text: [task.goal, ...task.revisions, task.summary, task.done ?? "", ...task.unfinished].join("\n"), createdAt: task.endedAt })),
     ];
+    this.currentFingerprints = new Map([
+      ...activeEntries.map(entry => [`memory:${entry.id}`, memoryFingerprint(entry)] as const),
+      ...this.tasks.map(task => [`task:${task.id}`, taskFingerprint(task)] as const),
+    ]);
     this.wanted = JSON.stringify(this.documents.map(doc => [doc.kind, doc.id, doc.fingerprint]).sort());
     if (!this.documents.length && this.phase === "cold") { this.revision = this.wanted; this.phase = "idle"; return; }
     if (this.phase === "building" || this.readOnly() || this.wanted === this.revision) return;
@@ -59,9 +74,12 @@ export class BackgroundSemanticIndex implements SemanticMemoryIndex {
   async select(query: MemoryQuery): Promise<SemanticMemoryHit[]> {
     const hits = await this.adapter.recall(query);
     const current = new Map(this.documents.map(doc => [`${doc.kind}:${doc.id}`, doc]));
-    return hits.filter(hit => {
-      const document = current.get(`${hit.kind ?? "memory"}:${hit.id}`);
-      return document !== undefined && hit.fingerprint === document.fingerprint;
+    return hits.flatMap(hit => {
+      const key = `${hit.kind ?? "memory"}:${hit.id}`;
+      const document = current.get(key);
+      const fullFingerprint = this.currentFingerprints.get(key);
+      if (document === undefined || fullFingerprint === undefined || hit.fingerprint !== document.fingerprint) return [];
+      return [{ ...hit, fingerprint: fullFingerprint }];
     });
   }
 }

@@ -13,7 +13,7 @@ import { xaiOAuth } from "@earendil-works/pi-ai/auth/oauth/xai";
 import type { ModelPort } from "@sideagent/agent/browser-core";
 import { isTransientModelError, retryWhenBusy } from "../../../shared/provider-busy.js";
 import { isProviderBusyError } from "../../../shared/user-facing.js";
-import { measuredModelIds, providerConcurrency, thinkingProfile, unlistedModel, withMeasuredCapability } from "../../../shared/model-capabilities.js";
+import { hasQwenChatTemplate, isCustomQwenThinkingModel, measuredModelIds, providerConcurrency, QWEN_CHAT_TEMPLATE_LEVELS, thinkingProfile, unlistedModel, withChatTemplateFallback, withMeasuredCapability } from "../../../shared/model-capabilities.js";
 import { gatedCall, gatedStream, ProviderGate, type ModelQueueWait, type QueuePurpose } from "./provider-gate.js";
 import { ANTIGRAVITY_ID, COMMANDCODE_PROVIDER_ID, CUSTOM_PROVIDER_ID, CUSTOM_ENDPOINT_ENV, readCustomCatalog, STEPFUN_PROVIDER_ID, type CustomCatalog, type CustomCatalogModel, type InprocModelConfig, type StoredCredentials } from "./shared.js";
 import { codexIdentity, readCodexCatalog } from "./codex-catalog.js";
@@ -38,11 +38,16 @@ const RETIRED_JEV_PROVIDER = "typesafe";
 
 const omitCookies: typeof fetch = (input, init) => fetch(input, { ...init, credentials: "omit" });
 
+const rejectedChatTemplate = new Set<string>();
+
 // WHY: pi-ai 的 google-generative-ai 与 google-vertex 适配器直接拒绝自定义 fetch，传入 omitCookies 会在发请求前报错。
 const NO_CUSTOM_FETCH_APIS = new Set<Api>(["google-generative-ai", "google-vertex"]);
 
-export function fetchForModel(model: Pick<Model<Api>, "api">): typeof fetch | undefined {
-  return NO_CUSTOM_FETCH_APIS.has(model.api) ? undefined : omitCookies;
+export function fetchForModel(model: Pick<Model<Api>, "api"> & { baseUrl?: string; compat?: unknown }): typeof fetch | undefined {
+  if (NO_CUSTOM_FETCH_APIS.has(model.api)) return undefined;
+  if (hasQwenChatTemplate(model)) return withChatTemplateFallback(omitCookies, model.baseUrl ?? "", rejectedChatTemplate);
+
+  return omitCookies;
 }
 
 export const FEATURED_PROVIDERS: ReadonlyArray<{ id: string; label: string; defaultModel: string }> = [
@@ -125,11 +130,14 @@ function listedThinkingMap(listed: readonly string[]): Model<"openai-completions
 function openAICompatible(id: string, name: string, baseUrl: string, listings: readonly (string | CustomCatalogModel)[]): CompatibleProvider {
   const models = listings.map((listing): Model<"openai-completions"> => {
     const { id: modelId, contextWindow, images, thinking } = typeof listing === "string" ? { id: listing, contextWindow: undefined, images: false, thinking: undefined } : listing;
-    const reasoning = !!thinking?.some((level) => LISTED_THINKING_LEVELS.includes(level));
+    const qwenTemplate = id === CUSTOM_PROVIDER_ID && !thinking?.length && isCustomQwenThinkingModel(modelId);
+    const reasoning = qwenTemplate || !!thinking?.some((level) => LISTED_THINKING_LEVELS.includes(level));
+    const thinkingLevelMap = thinking?.length ? listedThinkingMap(thinking) : qwenTemplate ? QWEN_CHAT_TEMPLATE_LEVELS : undefined;
 
     return withMeasuredCapability({
       id: modelId, name: modelId, api: "openai-completions", provider: id, baseUrl,
-      reasoning, ...(reasoning ? { thinkingLevelMap: listedThinkingMap(thinking!) } : {}), input: images ? ["text", "image"] : ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: contextWindow ?? 128_000, maxTokens: 16_384,
+      reasoning, ...(thinkingLevelMap ? { thinkingLevelMap } : {}), ...(qwenTemplate ? { compat: { thinkingFormat: "qwen-chat-template" as const } } : {}),
+      input: images ? ["text", "image"] : ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: contextWindow ?? 128_000, maxTokens: 16_384,
     });
   });
 
