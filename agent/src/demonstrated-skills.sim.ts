@@ -181,6 +181,11 @@ test("withSkillTab 在等待用户确认期间暂停 45 秒超时，确认后顺
   rpc.handleResult(baseline.id, true, { properties: { visibleText: "初始结果" }, documentId: "doc-1" });
   await flush();
 
+  const waitTarget = frames.shift()!;
+  assert.equal(waitTarget.name, "read_element");
+  rpc.handleResult(waitTarget.id, true, { properties: { visibleText: "发送查询" }, documentId: "doc-1" });
+  await flush();
+
   const click = frames.shift()!;
   assert.equal(click.name, "click");
   t.mock.timers.tick(5_000);
@@ -284,6 +289,11 @@ test("withSkillTab 按实际非等待时间累计 45 秒超时：暂停期间不
   const baseline = frames.shift()!;
   t.mock.timers.tick(1_000);
   rpc.handleResult(baseline.id, true, { properties: { visibleText: "初始结果" }, documentId: "doc-1" });
+  await flush();
+
+  const waitTarget = frames.shift()!;
+  assert.equal(waitTarget.name, "read_element");
+  rpc.handleResult(waitTarget.id, true, { properties: { visibleText: "发送查询" }, documentId: "doc-1" });
   await flush();
 
   const click = frames.shift()!;

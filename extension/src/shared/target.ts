@@ -286,6 +286,8 @@ export function resolveTargetSelector(kind: string, selector: string, guards?: D
 
     if (title && normalize(title)) return normalize(title);
 
+    if (excludeControl && el instanceof HTMLSelectElement) return "";
+
     return normalize(el.textContent ?? "");
   }
 
