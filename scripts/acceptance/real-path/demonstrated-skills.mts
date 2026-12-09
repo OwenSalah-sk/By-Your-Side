@@ -45,6 +45,16 @@ const site = createServer(async (req, res) => {
          <script>document.querySelector('#async-queue').addEventListener('change', async (e) => {
            document.querySelector('#results td').textContent = await (await fetch('/queue-result?name=' + e.target.value)).text();
          });</script>`
+      : url.pathname === "/delayed-async"
+        ? `<label>延迟队列<select id="delayed-queue" size="3"><option value="a">队列 A</option><option value="b">队列 B</option></select></label>
+           <div id="delayed-host"></div>
+           <script>document.querySelector('#delayed-queue').addEventListener('change', async (e) => {
+             const text = await (await fetch('/queue-result?name=' + e.target.value)).text();
+             document.querySelector('#delayed-host').innerHTML = '<table id="delayed-results"><caption>延迟工单列表</caption><tr><td>' + text + '</td></tr></table>';
+           });</script>`
+      : url.pathname === "/date-tickets"
+        ? `<form method="get" id="date-form"><label>创建日期<input id="date-filter" type="date" name="date" value="2026-12-01"></label><button id="date-search" type="submit">按日期筛选</button></form>
+           <table id="results"><caption>工单列表</caption><tr><td>${url.searchParams.has("date") ? `日期筛选结果 ${url.searchParams.get("date") || "全部"}` : "初始日期列表"}</td></tr></table>`
       : url.pathname === "/overview" ? '<table><tr><td>工单概览</td></tr></table>'
       : url.pathname === "/landing" ? `<a id="overview" href="/overview">打开概览</a>${followup ? '<table><tr><td>源页一</td></tr></table><table><tr><td>源页二</td></tr></table>' : ""}`
       : '<a id="open" href="/tickets">打开工单</a>';
@@ -64,6 +74,12 @@ const model = await startScriptedModel([{
 }, {
   match: '"label":"打开概览"',
   steps: [{ text: JSON.stringify({ name: "查看工单概览", purpose: "打开工单概览", steps: [0, 1] }) }],
+}, {
+  match: '"label":"延迟队列"',
+  steps: [{ text: JSON.stringify({ name: "延迟队列查工单", purpose: "选择队列后等待并读取工单", steps: [0, 1] }) }],
+}, {
+  match: '"label":"创建日期"',
+  steps: [{ text: JSON.stringify({ name: "按日期查工单", purpose: "按创建日期筛选工单", steps: [0, 1, 2] }) }],
 }, { match: NEW_TURN, steps: [{ text: NEW_ANSWER }] }, {
   match: BUSY_TURN,
   steps: [{ tool: { name: "click", args: { target: "#open" } } }, { text: "工单列表已打开。" }],
@@ -294,10 +310,48 @@ const reviewFollowup = async () => {
     check(recording.includes("正在示范") && (await text(panel, ".pskill-sheet ol")).includes("打开概览"),
       `另一个窗口运行任务时，仍能完成示范（${recording}）`);
     await rp.screenshot(panel, join(out, "independent-recording.png"));
+    await clickLabel("关闭");
   } finally {
     holdTickets?.release();
     holdTickets = undefined;
   }
+  stage = "字段回读拒收时停下";
+  await go("/date-tickets");
+  await beginRecording();
+  await rp.cdp.send("Page.bringToFront", {}, work);
+  await rp.focusForTyping(work, "#date-filter");
+  await rp.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 }, work);
+  await rp.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 }, work);
+  await until(() => rp.evaluate(work, 'document.querySelector("#date-filter")?.value !== "2026-12-01"'), 10_000, "填写日期");
+  await rp.click(work, "#date-search");
+  await until(() => rp.evaluate(work, "location.search.includes('date=')"), 12_000, "日期查询完成");
+  await pickResults("#results td");
+  await waitText(panel, ".pskill-sheet ol", "创建日期");
+  await go("/date-tickets");
+  await setText(".pskill-sheet .pskill-field:nth-of-type(2) input", "not-a-date");
+  await clickLabel("试跑");
+  const dateRejected = await waitStatus("已读到结果", "停下了");
+  check(dateRejected.includes("停下了") && await rp.evaluate(work, "location.search === ''"),
+    `日期字段拒收输入时停下且不提交（${dateRejected}）`);
+  await rp.screenshot(panel, join(out, "rejected-fill.png"));
+  await clickLabel("关闭");
+
+  stage = "异步新建结果区域";
+  await go("/delayed-async");
+  await beginRecording();
+  await rp.click(work, "#delayed-queue option:nth-child(2)");
+  await waitText(work, "#delayed-results td", "已更新队列 b");
+  await pickResults("#delayed-results td");
+  await waitText(panel, ".pskill-sheet ol", "延迟队列");
+  await go("/delayed-async");
+  await setText(".pskill-sheet .pskill-field:nth-of-type(2) input", "队列 B");
+  await clickLabel("试跑");
+  const delayed = await waitStatus("已读到结果", "停下了");
+  check(delayed.includes("已读到结果") && (await text(panel, ".pskill-sheet pre")).includes("已更新队列 b"),
+    `异步创建结果区域时等待出现后再读取（${delayed}）`);
+  await rp.screenshot(panel, join(out, "delayed-created-result.png"));
+  await clickLabel("关闭");
+
   assert.deepEqual(failures, [], "新一轮审核回归");
 };
 
