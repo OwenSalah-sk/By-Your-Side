@@ -1,3 +1,6 @@
+import { demonstrationInputs, type DemonstrationPlan } from "../../shared/demonstrated-skill.js";
+import { schemaMatches } from "../../shared/learned-operations.js";
+import { demonstrationSchema, runDemonstration } from "./demonstrated-skills.js";
 import { SideCallError } from "./side-judgment.js";
 import type { ReadingKind } from "../../shared/reading.js";
 import { realtimeBrowserError, validateRealtimeBrowserTool, type RealtimeBrowserCall } from './realtime-browser-tools.js';
@@ -132,6 +135,8 @@ export class ConversationManager {
   private readonly taskRecordLock = new InProcessLock();
   private readonly inputDispatcher: TaskDispatcher;
   private readonly taskMutations = new Map<string,number>();
+  private readonly skillDrafts = new Map<string, { id: string; plan: DemonstrationPlan; tabId: number; verified: boolean; checkingRepair?: true; original?: { id: string; source: string } }>();
+  private readonly skillRuns = new Set<number>();
 
   private async rememberTask(request: TaskActionRequest, snapshot: TaskProgressSnapshot): Promise<void> {
     await this.taskRecordLock.run(async () => {
@@ -2495,7 +2500,122 @@ return true;}
     return false;
   }
 
+  private async withSkillTab<T>(entry: ConversationEntry, tabId: number | undefined, run: (runtime: import("./learned-operations.js").LearnedOperationRuntime) => Promise<T>): Promise<T> {
+    const { runtime, summary } = entry;
+    const id = summary.id;
+    const session = runtime.session;
+    const busy = () => session.isStreaming() || session.isHeld() || this.pendingStarts.has(id);
+    if (tabId === undefined || this.skillRuns.has(tabId) || busy()) throw new Error("请结束当前操作，再从工作网页运行技能。");
+    const runId = this.getTaskProgress(id)?.runId;
+    const epoch = session.executionEpoch();
+    const assertCurrent = () => {
+      if (this.getTaskProgress(id)?.runId !== runId || session.executionEpoch() !== epoch || busy()) {
+        throw new Error("会话已接手其他操作，技能已停止。");
+      }
+    };
+    this.skillRuns.add(tabId);
+    const signal = AbortSignal.timeout(45_000);
+    const program = randomUUID();
+    const deadline = Date.now() + 45_000;
+    const call: import("./learned-operations.js").LearnedOperationRuntime["call"] = (name, params) =>
+      runtime.rpc.call(name, params, undefined, undefined, program, epoch, undefined, signal, deadline, assertCurrent);
+    try {
+      await call("dialog_info", { tabId });
+      const result = await run({ call, signal, tabId });
+      assertCurrent();
+
+      return result;
+    } finally {
+      this.skillRuns.delete(tabId);
+    }
+  }
+
+  private async handleSkillDemonstration(id: string, entry: ConversationEntry, message: Extract<ClientMessage, { type: "skill_demonstration" }>): Promise<void> {
+    const send = (fields: Omit<Extract<ServerMessage, { type: "skill_demonstration_result" }>, "type" | "requestId" | "conversationId">) =>
+      this.emit({ type: "skill_demonstration_result", conversationId: id, requestId: message.requestId, ...fields });
+    try {
+      if (message.action === "learn") {
+        this.skillDrafts.delete(id);
+        const plan = await entry.runtime.session.learnWebDemonstration(message.demonstration);
+        const draftId = randomUUID();
+        this.skillDrafts.set(id, { id: draftId, plan, tabId: message.tabId, verified: false });
+        send({ draftId, plan });
+
+        return;
+      }
+      if (message.action === "edit") {
+        const operation = await this.learnedOperations?.get(message.id);
+        if (!operation || operation.effect !== "demonstrated") throw new Error("这个示范技能不存在。");
+        const { demonstration, name, purpose } = operation;
+        const plan = { ...demonstration, name, purpose };
+        const draftId = randomUUID();
+        this.skillDrafts.set(id, { id: draftId, plan, tabId: message.tabId, verified: false, original: { id: operation.id, source: operation.sourceRunId } });
+        send({ draftId, plan });
+
+        return;
+      }
+      const draft = this.skillDrafts.get(id);
+      if (!draft || draft.id !== message.draftId) throw new Error("这次示范已失效，请重新示范。");
+      if (draft.checkingRepair) throw new Error("正在核对新控件，请稍候。");
+      if (message.action === "retarget") {
+        if (this.skillRuns.has(draft.tabId)) throw new Error("请等这次试跑结束。");
+        const old = draft.plan.steps[message.index];
+        if (!old || old.action !== message.step.action || old.path !== message.step.path) throw new Error("请在这一步的原网页点选同一类控件。");
+        const steps = [...draft.plan.steps];
+        steps[message.index] = message.step;
+        const plan = { ...draft.plan, steps };
+        draft.checkingRepair = true;
+        try {
+          await entry.runtime.session.learnWebDemonstration(plan, { preserveSteps: true });
+          if (this.skillDrafts.get(id) !== draft) throw new Error("这次修正已失效，请重新点选。");
+          draft.plan = plan;
+          draft.verified = false;
+          send({ draftId: draft.id, plan });
+        } finally {
+          delete draft.checkingRepair;
+        }
+
+        return;
+      }
+      const inputSchema = demonstrationSchema(draft.plan);
+      if (message.action === "trial") {
+        if (!schemaMatches(inputSchema, message.input)) throw new Error("请先填好本次试跑的查询条件。");
+        draft.verified = false;
+        const result = await this.withSkillTab(entry, draft.tabId, runtime => runDemonstration(draft.id, draft.plan, message.input, runtime));
+        draft.verified = result.status === "observed";
+        send({ result });
+
+        return;
+      }
+
+      if (!draft.verified || !this.learnedOperations) throw new Error("先试跑并确认读到了结果，再保存技能。");
+      draft.verified = false;
+      const { site, startPath, steps, purpose } = draft.plan;
+      try {
+        const update = {
+          site, name: message.name.trim(), purpose, inputSchema, outputSchema: { type: "string" },
+          demonstration: { site, startPath, steps }, sourceRunId: draft.id,
+        };
+        if (draft.original) await this.learnedOperations.repair(draft.original.id, draft.original.source, update);
+        else await this.learnedOperations.add(update);
+      } catch (error) {
+        draft.verified = true;
+        throw error;
+      }
+      if (this.skillDrafts.get(id) === draft) this.skillDrafts.delete(id);
+      send({ saved: true });
+    } catch (error) {
+      send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
   private async handleStoreClientMessage(id: string, entry: ConversationEntry, message: ClientMessage): Promise<boolean> {
+    if (message.type === "skill_demonstration") {
+      await this.handleSkillDemonstration(id, entry, message);
+
+      return true;
+    }
+
     if (message.type === "memory_list" || message.type === "memory_update" || message.type === "memory_forget" || message.type === "memory_restore" || message.type === "memory_ask_answer" || message.type === "memory_site" || message.type === "memory_unforget") {
       await this.handleMemoryMessage(message, id);
 
@@ -2538,11 +2658,17 @@ return true;}
       return true;
     }
 
-    if (message.type === "skill_operations_list" || message.type === "skill_operation_delete") {
+    if (message.type === "skill_operations_list" || message.type === "skill_operation_delete" || message.type === "skill_operation_rename") {
       try {
         if (!this.learnedOperations) throw new Error("可直接运行的技能不可用");
         if (message.type === "skill_operation_delete") await this.learnedOperations.delete(message.id);
-        const operations = (await this.learnedOperations.list()).map(({ id, name, purpose, site, inputSchema }) => ({ id, name, purpose, site, inputSchema }));
+        if (message.type === "skill_operation_rename") await this.learnedOperations.rename(message.id, message.name);
+        const operations = (await this.learnedOperations.list()).map(operation => {
+          const { id, name, purpose, site, inputSchema } = operation;
+          const inputs = operation.effect === "demonstrated" ? demonstrationInputs(operation.demonstration.steps) : undefined;
+
+          return { id, name, purpose, site, inputSchema, ...(inputs ? { inputs } : {}) };
+        });
         this.emit({ type: "skill_operations_result", conversationId: id, requestId: message.requestId, ok: true, operations });
       } catch (error) {
         this.emit({ type: "skill_operations_result", conversationId: id, requestId: message.requestId, ok: false, error: error instanceof Error ? error.message : String(error) });
@@ -2559,8 +2685,10 @@ return true;}
           this.emit({ type: "skill_operation_run_result", conversationId: id, requestId: message.requestId, ok: true, result: { status: "invalid_input", operationId: message.id, reason: "这个技能已经删除。请在技能管理里移除它的入口。", steps: 0 } });
           return true;
         }
-        if (message.tabId !== undefined) await entry.runtime.rpc.call("dialog_info", { tabId: message.tabId });
-        const result = await runLearnedOperation(operation, message.input, { call: (name, params) => entry.runtime.rpc.call(name, params) });
+        if (operation.effect === "read" && message.tabId !== undefined) await entry.runtime.rpc.call("dialog_info", { tabId: message.tabId });
+        const result = operation.effect === "demonstrated"
+          ? await this.withSkillTab(entry, message.tabId, runtime => runLearnedOperation(operation, message.input, runtime))
+          : await runLearnedOperation(operation, message.input, { call: (name, params) => entry.runtime.rpc.call(name, params) });
         await this.learnedOperations.recordRun(operation.id, result).catch(() => {});
         this.emit({ type: "skill_operation_run_result", conversationId: id, requestId: message.requestId, ok: true, result });
       } catch (error) {

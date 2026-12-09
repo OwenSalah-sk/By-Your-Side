@@ -7,6 +7,7 @@ import { EDGE_TASK_ABORT, EDGE_TASK_STEER } from "../shared/edge-pill.js";
 import { installFloatCard } from "./float-card.js";
 import { installMarginalia } from "./marginalia.js";
 import { installNudge } from "./nudge.js";
+import { installDemonstrations } from "./demonstrations.js";
 import { installBrowseHabits } from "./browse-habits.js";
 import { installMemoryBackup } from "./memory-backup.js";
 import { migrateVoiceLabs } from "./voice-labs-migration.js";
@@ -250,6 +251,12 @@ let conversationSummaries: import("../../../shared/protocol.js").ConversationSum
 function broadcastConversations() { for (const port of connectedPanels) { const selected = panelConversation(port); try { port.postMessage({kind:"conversations",conversations:conversationSummaries,selectedConversationId:selected,resumeReading:reading.resumeOnOpen(selected)}); } catch {  } } }
 
 const controllers = new Map<string, ReturnType<typeof createConversationController>>();
+
+installDemonstrations(async tabId => {
+  const active = await Promise.all([...controllers.values()].map(async controller =>
+    controller.running() && await controller.worksOn(tabId) && controller.running()));
+  return active.includes(true);
+});
 
 let connectionSnapshot: [ConnState, TransportKind | undefined, string?] = ["connecting", undefined];
 

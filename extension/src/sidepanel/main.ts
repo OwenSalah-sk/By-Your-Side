@@ -103,7 +103,7 @@ import { mountFastActionBanner } from "./fast-actions-ui.js";
 import { mountTabMentions, type MentionedTab } from "./tab-mentions.js";
 import { paintPlanReceipt, siteName } from "./task-plan.js";
 import { mountAnswerCommand } from "./answer-command.js";
-import { connectSkillOperations, deleteSkillOperation, knownSkillOperations, onSkillOperationsChange, receiveSkillOperationRun, receiveSkillOperations, refreshSkillOperations, runSkillOperation, skillOperationsLoaded } from "./skill-operations.js";
+import { connectSkillOperations, deleteSkillOperation, knownSkillOperations, onSkillOperationsChange, receiveSkillMessage, refreshSkillOperations, runSkillOperation, skillOperationsLoaded } from "./skill-operations.js";
 import { mountChapters } from "./chapters.js";
 import { activeTargetTab, isFloat, isPopout, popoutConversation, targetWindowId } from "./target-window.js";
 import { FLOAT_CARD_DEFAULT_RECT, FLOAT_CARD_KEY, readFloatCard } from "../shared/float-card.js";
@@ -484,6 +484,15 @@ const slashSkills = mountSlashSkills({
         if (result.status === "empty") meta.textContent += " · 没有读到内容";
       }
       card.append(head, body);
+      const repair = msg?.result && "repairStep" in msg.result ? msg.result.repairStep : undefined;
+      if (repair !== undefined) {
+        const button = document.createElement("button");
+        button.className = "pskill-btn";
+        button.type = "button";
+        button.textContent = "指出正确位置";
+        button.onclick = () => slashSkills.repairOperation(operation.id, repair);
+        card.append(button);
+      }
       scrollToEnd();
     };
     paint();
@@ -4760,17 +4769,7 @@ function handleServerMessage(raw: string): void {
     return;
   }
 
-  if (msg.type === "skill_operations_result") {
-    receiveSkillOperations(msg);
-
-    return;
-  }
-
-  if (msg.type === "skill_operation_run_result") {
-    receiveSkillOperationRun(msg);
-
-    return;
-  }
+  if (receiveSkillMessage(msg)) return;
 
   if (msg.type === "task_history_result") {
     if (memoryInline.settleTaskHistory(msg.requestId, msg.ok, msg.error)) {

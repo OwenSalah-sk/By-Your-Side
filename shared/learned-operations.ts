@@ -1,5 +1,6 @@
 import { Value } from "typebox/value";
 import type { TSchema } from "typebox";
+import { isWebDemonstration, type WebDemonstration } from "./demonstrated-skill.js";
 
 export type JsonObject = Record<string, unknown>;
 export type JsonSchema = Record<string, unknown>;
@@ -11,21 +12,24 @@ export interface LearnedOperationStats {
   lastFailure?: string;
 }
 
-export interface LearnedOperation {
+interface LearnedOperationBase {
   format: 1;
   id: string;
   site: string;
   name: string;
   purpose: string;
-  effect: "read";
   inputSchema: JsonSchema;
   outputSchema: JsonSchema;
-  code: string;
   sourceRunId: string;
   createdAt: number;
   lastVerifiedAt: number;
   stats: LearnedOperationStats;
 }
+
+export type LearnedOperation = LearnedOperationBase & (
+  | { effect: "read"; code: string }
+  | { effect: "demonstrated"; demonstration: WebDemonstration }
+);
 
 export interface LearnedOperationFile {
   format: 1;
@@ -58,6 +62,7 @@ export interface LearnedOperationFailure {
   operationId: string;
   reason: string;
   steps: number;
+  repairStep?: number;
 }
 
 export type LearnedOperationResult = LearnedOperationSuccess | LearnedOperationFailure;
@@ -138,6 +143,12 @@ export function isLearnedOperationCandidate(value: unknown): value is LearnedOpe
     && (value.validationExpect === "observed" || value.validationExpect === "empty");
 }
 
+function validImplementation(value: Record<string, unknown>): boolean {
+  if (value.effect === "read") return typeof value.code === "string" && value.code.trim().length > 0 && value.code.length <= 64_000;
+
+  return value.effect === "demonstrated" && isWebDemonstration(value.demonstration) && value.demonstration.site === value.site;
+}
+
 export function isLearnedOperation(value: unknown): value is LearnedOperation {
   if (!isJsonObject(value) || !isJsonObject(value.stats)) return false;
 
@@ -148,10 +159,9 @@ export function isLearnedOperation(value: unknown): value is LearnedOperation {
     && typeof value.site === "string" && operationOrigin(value.site) === value.site
     && typeof value.name === "string" && value.name.trim().length > 0 && value.name.length <= 80
     && typeof value.purpose === "string" && value.purpose.trim().length > 0 && value.purpose.length <= 240
-    && value.effect === "read"
     && isJsonSchema(value.inputSchema, true)
     && isJsonSchema(value.outputSchema)
-    && typeof value.code === "string" && value.code.trim().length > 0 && value.code.length <= 64_000
+    && validImplementation(value)
     && typeof value.sourceRunId === "string" && value.sourceRunId.length > 0 && value.sourceRunId.length <= 96
     && typeof value.createdAt === "number" && Number.isFinite(value.createdAt)
     && typeof value.lastVerifiedAt === "number" && Number.isFinite(value.lastVerifiedAt)
@@ -189,5 +199,6 @@ export function isLearnedOperationResult(value: unknown): value is LearnedOperat
     || !Number.isInteger(value.steps) || Number(value.steps) < 0) return false;
   if (value.status === "observed" || value.status === "empty") return isOperationSuccessValue(value);
   return ["unavailable", "invalid_input", "invalid_output", "site_mismatch"].includes(String(value.status))
-    && typeof value.reason === "string" && value.reason.length <= 600;
+    && typeof value.reason === "string" && value.reason.length <= 600
+    && (value.repairStep === undefined || Number.isSafeInteger(value.repairStep) && Number(value.repairStep) >= 0 && Number(value.repairStep) < 24);
 }
