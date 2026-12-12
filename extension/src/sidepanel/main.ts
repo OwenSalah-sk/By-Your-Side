@@ -5330,7 +5330,7 @@ function handleChatHistoryCleared(nextConversations: ConversationSummary[], next
   autoResize();
   pendingAsk = null;
   if (askCiteEl) askCiteEl.hidden = true;
-  attachments.restore([], selectedConversationId);
+  attachments.resetAll(selectedConversationId);
   tabMentions.clear();
   restoringDraft = false;
   historyPrimed = true;

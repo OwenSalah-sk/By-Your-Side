@@ -2389,7 +2389,9 @@ return receipt;
         if (message.type === "conversation_replace_history") {
           const entry = this.entries.get(message.conversationId);
           if (!entry) throw new Error("会话尚未加载，请重新打开后再试。");
-          await entry.runtime.session.replaceHistory(message.turns, message.windowStart);
+          const imported = this.store?.readingFor?.(message.conversationId);
+          await entry.runtime.session.replaceHistory(message.turns, imported ? undefined : message.windowStart);
+          if (imported) await this.store?.forgetReading?.(message.conversationId);
           const progress = this.progress.get(message.conversationId)!;
           progress.replaceTurns(message.turns);
           await entry.runtime.session.persistTaskResults(progress.snapshot());

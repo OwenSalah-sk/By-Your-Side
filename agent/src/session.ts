@@ -547,7 +547,7 @@ if(required.includes(key))candidates.set(key,attachment);
 
     return required.map(key=>candidates.get(key)!);
   }
-  async replaceHistory(turns: readonly import("../../shared/protocol.js").ChatTurn[], windowStart?: number): Promise<void> {
+  async replaceHistory(turns: readonly import("../../shared/protocol.js").ChatTurn[], windowStart?: import("../../shared/protocol.js").HistoryBoundary): Promise<void> {
     if (!this.session?.replaceHistory) throw new Error("会话尚未连接，请稍后重试。");
     if (this.runningOrStarting(this.session) || this.isHeld()) throw new Error("请先停止任务，再删除消息。");
     const seesImages = this.modelSeesImages();

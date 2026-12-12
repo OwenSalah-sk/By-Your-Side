@@ -97,6 +97,23 @@ export async function openConversationStore(log: (message: string) => void): Pro
       write(READINGS_KEY, Object.fromEntries(readings));
     },
     readingFor: (id) => readings.get(id),
+    async forgetReading(id) {
+      const prior = readings.get(id);
+      if (!prior) return;
+      if (!db) throw new Error("无法更新已导入的阅读记录。");
+      readings.delete(id);
+      try {
+        const tx = db.transaction(STORE, "readwrite", { durability: "strict" });
+        tx.objectStore(STORE).put(Object.fromEntries(readings), READINGS_KEY);
+        await new Promise<void>((resolve, reject) => {
+          tx.oncomplete = () => resolve();
+          tx.onabort = tx.onerror = () => reject(tx.error ?? new Error("阅读记录更新失败。"));
+        });
+      } catch (error) {
+        readings.set(id, prior);
+        throw error;
+      }
+    },
     async clear() {
       summaries = [];
       readings.clear();

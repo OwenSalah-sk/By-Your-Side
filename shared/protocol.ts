@@ -261,6 +261,8 @@ export function isHeldReason(v: unknown): v is HeldReason {
 export interface ModelConnectionTarget { provider: string; modelId: string; baseUrl?: string }
 export interface ModelConnectionIdentity { provider: string; modelId: string; runId: string; endpointHash?: string }
 
+export type HistoryBoundary = { role: "user" | "assistant"; text: string; fromEnd: number };
+
 export type ChatTurn = { timestamp?: number } & (
   | { role: "user"; text: string; context?: PageContext; attachments?: Attachment[] }
   | { role: "assistant"; text: string }
@@ -298,7 +300,7 @@ export type ClientMessage = ConversationEnvelope & (
   | { type: "conversation_create"; requestId: string; title?: string; reading?: ReadingTranscript }
   | { type: "conversation_list"; requestId?: string }
   | { type: "conversations_clear"; requestId: string }
-  | { type: "conversation_replace_history"; requestId: string; conversationId: string; turns: ChatTurn[]; windowStart?: number }
+  | { type: "conversation_replace_history"; requestId: string; conversationId: string; turns: ChatTurn[]; windowStart?: HistoryBoundary }
   | { type: "hello"; token: string; client: "sidepanel"; protocol?: number; extensionVersion?: string; storageSchema?: number }
   | { type: "user_message"; text: string; context?: PageContext; attachments?: Attachment[]; spoken?: true }
   | { type: "task_action"; request: TaskActionRequest }
@@ -906,7 +908,9 @@ const CLIENT_CHECKS: { [T in ClientMessage["type"]]?: (msg: ClientOf<T>) => bool
   conversation_list: (msg) => msg.requestId === undefined || validRequestId(msg.requestId),
   conversations_clear: (msg) => validRequestId(msg.requestId),
   conversation_replace_history: msg => validRequestId(msg.requestId) && validConversationId(msg.conversationId)
-    && (msg.windowStart === undefined || Number.isSafeInteger(msg.windowStart))
+    && (msg.windowStart === undefined || (!!msg.windowStart && typeof msg.windowStart.text === "string"
+      && (msg.windowStart.role === "user" || msg.windowStart.role === "assistant")
+      && Number.isSafeInteger(msg.windowStart.fromEnd) && msg.windowStart.fromEnd > 0))
     && Array.isArray(msg.turns) && msg.turns.every(turn => turn && typeof turn.text === "string"
       && (turn.timestamp === undefined || Number.isSafeInteger(turn.timestamp)) && (
       turn.role === "assistant" || (turn.role === "user" && (turn.context === undefined || isPageContext(turn.context))

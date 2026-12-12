@@ -720,7 +720,7 @@ async function changeHistory(action: () => Promise<void>): Promise<void> {
  }
 }
 
-async function updateHostHistory(replacement?: { conversationId: string; windowStart?: number; turns: import("../../../shared/protocol.js").ChatTurn[] }) {
+async function updateHostHistory(replacement?: { conversationId: string; windowStart?: import("../../../shared/protocol.js").HistoryBoundary; turns: import("../../../shared/protocol.js").ChatTurn[] }) {
  if (!await transport.ensureInprocPort(4_000)) throw new Error("会话尚未连接，请稍后重试。");
  const requestId = crypto.randomUUID();
  const wait = new Promise<Extract<ServerMessage, { type: "conversations_cleared" }> | null>(resolve => {
@@ -2835,8 +2835,7 @@ function attachPanel(port: chrome.runtime.Port) {
           const changesContext = selected.some(({ item }) => item.kind === "user" ? !item.undelivered :
             item.msg.type === "agent_event" && ["text_delta", "user_delivery", "user_delivery_stream"].includes(item.msg.event.kind));
           if (changesContext) {
-            const first = entries[0]!;
-            const windowStart = first.seq > 1 ? first.occurredAt : undefined;
+            const windowStart = panelHistory.historyBoundary();
             await updateHostHistory({ conversationId, windowStart, turns: panelHistory.retainedTurns(drop) });
           }
           const removed = panelHistory.deleteEntries(drop);

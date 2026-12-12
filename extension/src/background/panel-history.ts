@@ -1,3 +1,4 @@
+import { isLeadSession, type HistoryBoundary } from "../../../shared/protocol.js";
 import type { PanelHistoryEntry, PanelHistoryItem } from "../relay.js";
 import { toolStartForUi } from "../../../shared/tool-event-for-ui.js";
 import { toolEndForUi } from "../../../shared/user-facing.js";
@@ -257,6 +258,16 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
     return this.nextSeq + SEQ_RESERVE;
   }
 
+  historyBoundary(): HistoryBoundary | undefined {
+    if (!this.entries.length || this.entries[0]!.seq === 1) return;
+    const turns = this.retainedTurns(new Set());
+    const first = turns[0];
+    if (!first) return;
+    const text = first.text.trim();
+    const fromEnd = turns.filter(turn => turn.role === first.role && turn.text.trim() === text).length;
+    return { role: first.role, text, fromEnd };
+  }
+
   retainedTurns(drop: Set<number>): import("../../../shared/protocol.js").ChatTurn[] {
     const turns: import("../../../shared/protocol.js").ChatTurn[] = [];
     let partial = "";
@@ -279,7 +290,7 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
         });
         continue;
       }
-      if (item.msg.type !== "agent_event") continue;
+      if (item.msg.type !== "agent_event" || !isLeadSession(item.msg.sessionId)) continue;
       const event = item.msg.event;
       if (event.kind === "text_delta" && !drop.has(seq)) {
         if (!partial) startedAt = occurredAt;

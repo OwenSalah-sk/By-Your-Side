@@ -412,19 +412,32 @@ export class DurableAgentLoop implements AgentLoop {
     }, ctx);
   }
 
-  async replaceHistory(turns: readonly HistoryMessage[], windowStart?: number): Promise<void> {
+  async replaceHistory(turns: readonly HistoryMessage[], windowStart?: import("../../shared/protocol.js").HistoryBoundary): Promise<void> {
     await this.ready;
     await this.flushPersistence();
     if (!this.conversation || this.busy) throw new Error("请先停止任务，再删除消息。");
     const model: Message[] = [];
     if (windowStart !== undefined) {
-      // WHY: The sidebar persists only a bounded suffix. Keep the preceding active context, including images and tool results.
+      // WHY: A reply can start before the sidebar records its first delta. Locate the same native turn, counting repeated text from the end.
       const active = await this.conversation.context(ctx);
-      for (const message of active.messages) {
-        if (message.role === "system") continue;
-        if (message.timestamp >= windowStart) break;
-        model.push(message);
+      let remaining = windowStart.fromEnd;
+      let start = -1;
+      for (let i = active.messages.length - 1; i >= 0; i--) {
+        const message = active.messages[i]!;
+        if (message.role !== windowStart.role) continue;
+        const body = message.role === "assistant"
+          ? message.content.map(part => part.type === "text" ? part.text : "").join("").trim()
+          : textOf(message).trim();
+        if (body.startsWith(RUN_CONTEXT_HEADER)) continue;
+        const hit = body === windowStart.text || (windowStart.text.length > 0 && (message.role === "assistant"
+          ? body.endsWith(windowStart.text)
+          : (`\n${body}\n`).includes(`\n${windowStart.text}\n`)));
+        if (hit && --remaining === 0) { start = i; break; }
       }
+      if (start < 0) throw new Error("无法定位这条消息在完整对话中的位置，已保留原记录。");
+      const preceding = active.messages[start - 1];
+      if (preceding && textOf(preceding).startsWith(RUN_CONTEXT_HEADER)) start--;
+      for (const message of active.messages.slice(0, start)) if (message.role !== "system") model.push(message);
     }
     for (const { role, text, images, timestamp = Date.now() } of turns) {
       model.push(role === "user"

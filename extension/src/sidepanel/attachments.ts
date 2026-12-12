@@ -115,6 +115,14 @@ async function getImageDimensions(dataUrl: string): Promise<{ width: number; hei
 export class AttachmentsManager {
   private readonly itemsByScope = new Map<string, Array<AttachmentItem | FileItem>>();
   private scopeId = "default";
+  private generation = 0;
+
+  public resetAll(scope: string): void {
+    this.generation++;
+    this.itemsByScope.clear();
+    this.restore([], scope);
+  }
+
   private get items(): Array<AttachmentItem | FileItem> { return this.scopeItems(this.scopeId); }
   private set items(items: Array<AttachmentItem | FileItem>) { this.itemsByScope.set(this.scopeId, items); }
   private scopeItems(scope: string): Array<AttachmentItem | FileItem> {
@@ -344,6 +352,7 @@ export class AttachmentsManager {
   }
 
   public async captureActiveTab(): Promise<void> {
+    const generation = this.generation;
     const scope = this.scopeId;
 
     try {
@@ -361,6 +370,7 @@ export class AttachmentsManager {
         });
       });
 
+      if (generation !== this.generation) return;
       if (!res.ok || !res.dataUrl) {
         throw new Error(res.error || "截取视口失败");
       }
@@ -374,15 +384,17 @@ export class AttachmentsManager {
   }
 
   public async captureRegion(): Promise<void> {
+    const generation = this.generation;
     if (isCircling()) return;
     const scope = this.scopeId;
     const start = Math.max(0, ...this.scopeItems(scope).map(item => (item.kind === "image" ? item.circle ?? 0 : 0))) + 1;
 
     try {
       await startCircling(start, async (dataUrl, n, text) => {
+        if (generation !== this.generation) return;
         const item = await this.addFromDataUrl(dataUrl, `圈 ${n}.png`, scope, n);
 
-        if (text) item.note = text;
+        if (text && item) item.note = text;
       });
     } catch (err) {
       if (this.onError) this.onError(`圈不了：${plainError(err, "这个页面不能圈")}`);
@@ -391,6 +403,7 @@ export class AttachmentsManager {
   }
 
   public async addFiles(files: File[], staggerMs = 80): Promise<void> {
+    const generation = this.generation;
     const scope = this.scopeId;
     const rejected: string[] = [];
 
@@ -408,9 +421,11 @@ export class AttachmentsManager {
         await new Promise((r) => setTimeout(r, staggerMs));
       }
 
+      if (generation !== this.generation) return;
       if (IMAGE_TYPES.has(file.type)) {
         try {
           const dataUrl = await readFileAsDataUrl(file);
+          if (generation !== this.generation) return;
           await this.addFromDataUrl(dataUrl, file.name, scope);
         } catch (err) {
           rejected.push(`${file.name} 没读出来：${plainError(err, "文件内容读不了")}`);
@@ -431,6 +446,7 @@ export class AttachmentsManager {
   }
 
   private addDocument(file: File, scope: string): void {
+    const generation = this.generation;
     const id = "att_" + Math.random().toString(36).slice(2, 9);
     const format = readableFormat(file)!;
     const dom = this.createFileTileDom(id, { name: file.name, format, size: file.size }, scope, "正在读…");
@@ -443,6 +459,7 @@ export class AttachmentsManager {
         const read = await loadFileRead();
         const attachment = await read.readAttachmentFile(file, id, progress);
 
+        if (generation !== this.generation) return;
         item.attachment = attachment;
         dom.tile.querySelector(".file-chip-meta")!.textContent = fileMeta(attachment);
 
@@ -452,6 +469,7 @@ export class AttachmentsManager {
         this.updateVisibility(scope);
         this.notifyDisplayChanged(scope);
       } catch (error) {
+        if (generation !== this.generation) return;
         this.removeItem(id, scope);
         this.onError?.(plainError(error, "这个文件没有加上，请再试一次。"));
       }
@@ -484,9 +502,11 @@ export class AttachmentsManager {
     return Promise.all(this.scopeItems(scope).flatMap(item => (item.kind === "file" ? [item.ready] : []))).then(() => {});
   }
 
-  public async addFromDataUrl(dataUrl: string, name?: string, scope = this.scopeId, circle?: number): Promise<AttachmentItem> {
+  public async addFromDataUrl(dataUrl: string, name?: string, scope = this.scopeId, circle?: number): Promise<AttachmentItem | undefined> {
+    const generation = this.generation;
     const { mimeType, dataBase64 } = parseDataUrl(dataUrl);
     const { width, height } = await getImageDimensions(dataUrl);
+    if (generation !== this.generation) return;
     const id = "att_" + Math.random().toString(36).slice(2, 9);
     const safeName = name || `image_${Date.now()}.png`;
 
