@@ -6,9 +6,11 @@ const DEFAULT_PANEL_HISTORY_LIMIT = 5_000;
 
 export const HISTORY_PERSIST_BUDGET_BYTES = 256 * 1024;
 
-export type StoredPanelHistory = { updatedAt: number; entries: PanelHistoryEntry[]; seqFloor?: number };
+export type StoredPanelHistory = { updatedAt: number; entries: PanelHistoryEntry[]; seqFloor?: number; deletedDeliveryIds?: string[] };
 
 const SEQ_RESERVE = 1_000;
+
+const MAX_DELETED_DELIVERY_IDS = 500;
 
 function cleanEntry(entry: PanelHistoryEntry): PanelHistoryEntry | null {
   const item = entry?.item;
@@ -54,6 +56,7 @@ export function historyKeysToDrop(records: Array<{ key: string; updatedAt: numbe
 
 export class PanelHistory {
   private readonly entries: PanelHistoryEntry[] = [];
+  private readonly deletedDeliveryIds = new Set<string>();
   private nextSeq = 1;
 
   constructor(private readonly limit = DEFAULT_PANEL_HISTORY_LIMIT) {
@@ -221,6 +224,33 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
     const floor = value && typeof value === "object" && "seqFloor" in value ? value.seqFloor : undefined;
 
     if (typeof floor === "number" && Number.isSafeInteger(floor) && floor > this.nextSeq) this.nextSeq = floor;
+    const deleted = value && typeof value === "object" && "deletedDeliveryIds" in value ? (value as StoredPanelHistory).deletedDeliveryIds : undefined;
+
+    if (Array.isArray(deleted)) {
+      for (const id of deleted) {
+        if (typeof id === "string" && id) this.rememberDeletedDelivery(id);
+      }
+    }
+  }
+
+  private rememberDeletedDelivery(id: string): void {
+    this.deletedDeliveryIds.delete(id);
+    this.deletedDeliveryIds.add(id);
+
+    if (this.deletedDeliveryIds.size > MAX_DELETED_DELIVERY_IDS) {
+      const oldest = this.deletedDeliveryIds.values().next().value;
+      if (oldest !== undefined) this.deletedDeliveryIds.delete(oldest);
+    }
+  }
+
+  isSuppressed(item: PanelHistoryItem): boolean {
+    const id = deliveryIdOf(item);
+
+    return Boolean(id && this.deletedDeliveryIds.has(id));
+  }
+
+  deletedDeliveries(): string[] {
+    return [...this.deletedDeliveryIds];
   }
 
   seqFloor(): number {
@@ -242,6 +272,8 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
       const entry = this.entries[read]!;
 
       if (drop.has(entry.seq)) {
+        const deletedId = deliveryIdOf(entry.item);
+        if (deletedId) this.rememberDeletedDelivery(deletedId);
         removed.push(entry.seq);
       } else {
         this.entries[write] = entry;
@@ -256,6 +288,7 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
 
   clear(): void {
     this.entries.length = 0;
+    this.deletedDeliveryIds.clear();
   }
 }
 
@@ -278,6 +311,16 @@ function userDelivery(item: PanelHistoryItem): { id: string; conversationId: str
   return item.kind === 'server' && item.msg.type === 'agent_event' && item.msg.event.kind === 'user_delivery'
     ? (item.msg.event as any).delivery
     : undefined;
+}
+
+function deliveryIdOf(item: PanelHistoryItem): string | undefined {
+  if (item.kind !== "server" || item.msg.type !== "agent_event") return undefined;
+
+  if (item.msg.event.kind === "user_delivery") return item.msg.event.delivery.id;
+
+  if (item.msg.event.kind === "user_delivery_stream") return item.msg.event.stream.id;
+
+  return undefined;
 }
 
 const DELIVERY_STATUS_RANK: Record<string, number> = {

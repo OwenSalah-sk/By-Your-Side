@@ -48,6 +48,19 @@ export class Uplink {
   }
   wake(): void { if (this.link.phase === "idle") void this.connectInproc(); }
 
+  async ensureInprocPort(timeoutMs: number): Promise<boolean> {
+    if (this.inprocPort) return true;
+    this.wake();
+    const deadline = Date.now() + timeoutMs;
+
+    while (!this.inprocPort && this.link.phase !== "blocked" && Date.now() < deadline) {
+      if (this.link.phase === "idle") this.wake();
+      await new Promise((done) => setTimeout(done, 50));
+    }
+
+    return Boolean(this.inprocPort);
+  }
+
   retry(): void {
     this.retryAttempt = 0;
     this.clearReconnectTimer();

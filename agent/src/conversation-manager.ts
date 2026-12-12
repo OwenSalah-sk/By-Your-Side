@@ -303,6 +303,7 @@ export class ConversationManager {
   private readonly voiceTurns=new VoiceTurnGate();
   private readonly voiceTurnAborts=new Map<string,AbortController>();
   private readonly messagePumps=new Map<string,(message:ServerMessage)=>void>();
+  private clearGeneration = 0;
   voiceTargets(){return [...this.list().map(c=>({id:c.id,title:c.title,runId:this.getTaskProgress(c.id)?.runId??null,controlVersion:this.controlVersions.get(c.id)??0})),...this.taskQueue.list().filter(j=>['queued','suspended'].includes(j.state)&&!this.entries.has(j.request.conversationId)).map(j=>({id:j.request.conversationId,title:j.title,runId:null,controlVersion:0}))];}
   isVoiceTask(origin:string,target:string){const job=this.taskQueue.get(target);
 
@@ -1953,6 +1954,14 @@ return receipt;
     return {main:runtime.session.executionEpoch?.()??0};
   }
 
+  private shouldSkipPump(generation: number, summary: ConversationSummary): boolean {
+    return generation !== this.clearGeneration || summary.checkpoint === "unavailable";
+  }
+
+  private isInvalidCreation(generation: number): boolean {
+    return generation !== this.clearGeneration || this.lifecycle === "disposed";
+  }
+
   private create(id: string, title: string, restored?: ConversationSummary): Promise<ConversationEntry> {
     const existing = this.entries.get(id);
 
@@ -1960,6 +1969,7 @@ return receipt;
     const pending = this.pending.get(id);
 
     if (pending) return pending;
+    const generation = this.clearGeneration;
     const summary: ConversationSummary = { id, title, createdAt: Date.now(), updatedAt: Date.now(), state: "idle", mode: "act", ...restored, runId:null };
     const states = new Map<string, "idle" | "running" | "user">();
     const progress = new TaskProgress(id);
@@ -1976,7 +1986,7 @@ return receipt;
     }
 
     const pump = (message: ServerMessage) => {
-      if (summary.checkpoint === 'unavailable') return;
+      if (this.shouldSkipPump(generation, summary)) return;
       const currentRun=progress.snapshot().runId;
       const stale=typeof message.runId==='string'&&currentRun!==null&&message.runId!==currentRun;
 
@@ -2067,6 +2077,10 @@ return receipt;
     };
     this.messagePumps.set(id, pump);
     const promise = this.factory(id, pump, summary).then(async (runtime) => {
+      if (this.isInvalidCreation(generation)) {
+        this.disposeStaleRuntime(runtime);
+        throw new Error("CONVERSATION_CLEARED");
+      }
       summary.model = runtime.session.modelName();
       runtime.onHandToUser?.((ask, targets) => this.handToUser(id, ask, targets));
       runtime.control.setTabCoordinator?.(async (owner, members, userNamedThisPage) => {
@@ -2140,8 +2154,12 @@ return receipt;
       runtime.session.bindVoiceTurnGate?.(this.voiceTurns);
       runtime.session.bindConversationContext?.(() => this.getTaskProgress(id));
       runtime.session.bindVisitedUrls?.(() => this.progress.get(id)?.visitedUrls() ?? []);
-      this.entries.set(id, entry);
       const savedTask = await this.taskRecords.findExecution(id,progress.snapshot().runId ?? null);
+      if (this.isInvalidCreation(generation)) {
+        this.disposeStaleRuntime(runtime);
+        throw new Error("CONVERSATION_CLEARED");
+      }
+      this.entries.set(id, entry);
       if (savedTask) this.controlVersions.set(id,Math.max(this.controlVersions.get(id) ?? 0,savedTask.controlVersion));
       restoredInterrupted = reconcileCancelledRestore(savedTask?.state, progress, summary, snapshot => runtime.session.persistTaskResults?.(snapshot), restoredInterrupted);
       const observer = new TaskContinuationObserver({
@@ -2169,7 +2187,7 @@ return receipt;
       runtime.onWaitForCondition?.(input => observer.register(input));
       if (shouldRestoreContinuation(restoredResults, savedTask?.state)) void observer.restore().catch(error => console.error('[continuation] restore stopped', error));
       this.store?.save(this.list());
-      this.pending.delete(id);
+      if (this.pending.get(id) === promise) this.pending.delete(id);
 
       if (summary.checkpoint === 'unavailable') {
         this.emit({type:'conversation_updated',conversationId:id,conversation:{...summary}});
@@ -2182,7 +2200,7 @@ return receipt;
       }
 
       return entry;
-    }, (error: unknown) => { this.pending.delete(id); throw error; });
+    }, (error: unknown) => { if (this.pending.get(id) === promise) this.pending.delete(id); throw error; });
 
     this.pending.set(id, promise);
 
@@ -2310,12 +2328,16 @@ return receipt;
 
   private async handleConversationLifecycleMessage(message: ClientMessage): Promise<boolean> {
     if (message.type === "conversation_create") {
+      const generation = this.clearGeneration;
       let request = this.requests.get(message.requestId);
 
       if (!request) {
         request = this.create(randomUUID(), message.title?.trim() || "新会话").then(async entry => {
+          if (generation !== this.clearGeneration) throw new Error("CONVERSATION_CLEARED");
+
           if (message.reading) {
             await entry.runtime.session.importReading(message.reading);
+            if (generation !== this.clearGeneration) throw new Error("CONVERSATION_CLEARED");
             this.store?.saveReading(entry.summary.id, message.reading);
           }
 
@@ -2328,6 +2350,11 @@ return receipt;
 
       try { entry = await request; }
       catch (error) {
+        if (generation !== this.clearGeneration) {
+          if (this.requests.get(message.requestId) === request) this.requests.delete(message.requestId);
+
+          return true;
+        }
         if (!message.reading) throw error;
         this.requests.delete(message.requestId);
         this.emit({type: 'reading_event', threadId: message.reading.threadId, requestId: message.requestId, state: 'error', text: '', error: '未能建立侧栏会话，阅读内容已保留，请重试。'});
@@ -2335,6 +2362,7 @@ return receipt;
         return true;
       }
 
+      if (generation !== this.clearGeneration) return true;
       this.emit({ type: "conversation_created", requestId: message.requestId, conversationId: entry.summary.id, conversation: { ...entry.summary } });
 
       return true;
@@ -2965,21 +2993,28 @@ return;
       }
     }
   }
+  private disposeStaleRuntime(runtime: Runtime): void {
+    runtime.rpc.rejectAll(new Error("会话已清空"));
+    runtime.session.abort();
+    runtime.control.abortTeam();
+    runtime.dispose();
+  }
+
   async clearAll(): Promise<ConversationSummary[]> {
+    this.clearGeneration += 1;
+    const inFlight = [...this.pending.values()];
+    this.pending.clear();
+    this.requests.clear();
+
     for (const observer of this.observers.values()) observer.dispose();
     for (const abort of this.voiceTurnAborts.values()) abort.abort();
-    for (const { runtime } of this.entries.values()) {
-      runtime.rpc.rejectAll(new Error("会话已清空"));
-      runtime.session.abort();
-      runtime.control.abortTeam();
-      runtime.dispose();
-    }
+    for (const { runtime } of this.entries.values()) this.disposeStaleRuntime(runtime);
+
+    await Promise.allSettled(inFlight);
 
     this.observers.clear();
     this.voiceTurnAborts.clear();
     this.entries.clear();
-    this.pending.clear();
-    this.requests.clear();
     this.progress.clear();
     this.pendingStarts.clear();
     this.merging.clear();
@@ -2996,6 +3031,9 @@ return;
     this.taskViewQueued.clear();
     this.taskMutations.clear();
     this.taskQueue.clear();
+    this.dispatcher.clear();
+    this.inputDispatcher.clear();
+    this.voicePlans.clear();
     await this.taskRecords.clear().catch(() => {});
     await this.store?.clear?.();
     await this.create(DEFAULT_CONVERSATION_ID, "新会话");

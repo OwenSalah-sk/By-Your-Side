@@ -65,6 +65,16 @@ return record?this.result(record):undefined;}catch{return uncertain();}}
 
   return records.filter(r=>r.source===source&&r.steps.length>1).map(r=>this.result(r));
  }
+ clear():void{
+  this.memory.clear();
+  this.active.clear();
+
+  if(!this.directory)return;
+
+  for(const name of readdirSync(this.directory)){
+   if(name.endsWith('.json')||name.endsWith('.tmp'))rmSync(join(this.directory,name),{force:true});
+  }
+ }
  run(source:string,id:string,input:unknown,execute:()=>Promise<VoiceRouteResult>):Promise<VoiceRouteResult>{
   const key=this.key(source,id),fingerprint=hash(JSON.stringify(input));
   const conflict=():VoiceRouteResult=>({kind:'clarify',message:'同一语音计划编号的内容发生变化，本句未执行。'});

@@ -35,7 +35,7 @@ import { isWriteTool, WRITE_TOOL_SET } from "../../../shared/effect-policy.js";
 import { dimPage, glowPage } from "./page-glow.js";
 import { CLEAR_CHAT_HISTORY, PANEL_PORT_NAME, parseDeleteMessage, parseRedeliver, type BgToPanel, type ConnState, type PanelToBg, type TransportKind } from "../relay.js";
 import type { PanelHistoryEntry, PanelHistoryServerMessage, UserTurnContext } from "../relay.js";
-import { clearAllSessionData, clearConversationsDb } from "../shared/durable-store.js";
+import { clearAllSessionData, clearConversationsDb, clearDurableStorage } from "../shared/durable-store.js";
 import { HISTORY_PERSIST_BUDGET_BYTES, PanelHistory, cleanStoredHistory, historyKeysToDrop, historyUpdatedAt, type StoredPanelHistory } from "./panel-history.js";
 import { Uplink, type UplinkHandlers } from "./uplink.js";
 import { rememberTaskTab, taskPageContext } from "./task-pages.js";
@@ -708,6 +708,7 @@ async function pruneStoredHistory(keep: number): Promise<void> {
 }
 
 async function clearHostConversations(): Promise<Extract<ServerMessage, { type: "conversations_cleared" }> | null> {
+ if (!await transport.ensureInprocPort(4_000)) return null;
  const requestId = crypto.randomUUID();
  const wait = new Promise<Extract<ServerMessage, { type: "conversations_cleared" }> | null>(resolve => {
   const timer = setTimeout(() => {
@@ -763,8 +764,12 @@ async function clearAllChatHistory(): Promise<void> {
  if (reply && !reply.ok) throw new Error(reply.error || "清空聊天记录失败");
 
  if (!reply) {
+  const offscreen = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT] }).catch(() => null);
+
+  if (!offscreen || offscreen.length > 0) throw new Error("助手连接尚未就绪，未能确认清空，请稍后再试。");
   await clearConversationsDb();
   await clearAllSessionData();
+  await clearDurableStorage();
  }
 
  for (const c of controllers.values()) c.clearHistory();
@@ -1008,13 +1013,20 @@ function flushHistory() {
  if (historyFlushTimer) clearTimeout(historyFlushTimer);
  historyFlushTimer = undefined;
 
- if (!hasPersistableHistory()) {
+ const deletedDeliveryIds = panelHistory.deletedDeliveries();
+
+ if (!hasPersistableHistory() && !deletedDeliveryIds.length) {
   void chrome.storage.local.remove(historyKey).catch(() => {});
   void chrome.storage.session.remove(historyKey).catch(() => {});
 
   return;
  }
- const stored: StoredPanelHistory = { updatedAt: Date.now(), entries: panelHistory.persistWindow(HISTORY_PERSIST_BUDGET_BYTES), seqFloor: panelHistory.seqFloor() };
+ const stored: StoredPanelHistory = {
+  updatedAt: Date.now(),
+  entries: panelHistory.persistWindow(HISTORY_PERSIST_BUDGET_BYTES),
+  seqFloor: panelHistory.seqFloor(),
+  ...(deletedDeliveryIds.length ? { deletedDeliveryIds } : {}),
+ };
  void chrome.storage.local.set({[historyKey]:stored}).catch(error => { console.error("[sideagent] 面板历史落盘失败", error); });
  scheduleHistoryPrune();
 }
@@ -1024,12 +1036,38 @@ function clearHistory(): void {
   clearTimeout(historyFlushTimer);
   historyFlushTimer = undefined;
  }
+ cancelHandbackCapture();
+ cancelDrainingTakeover();
+
+ if (exchange.pending) clearPendingControl(exchange.pending.requestId);
+
+ if (remoteControl) {
+  clearTimeout(remoteControl.timer);
+  const currentRemote = remoteControl;
+  remoteControl = null;
+  currentRemote.settle();
+ }
+
+ const sessions = new Set<string>([LEAD_SESSION_ID, ...statusBySession.keys(), ...(team.view()?.members.map(member => member.sessionId) ?? [])]);
+ for (const sid of sessions) setSessionClaimBlocked(sid, false);
+ void memberTabIds().then(ids => hideControlBannersForOwner(conversationId, ids)).catch(() => {});
+ void hidePresence([...sessions].map(key)).catch(() => {});
+
+ gate.abort();
+ team.clear();
+ handoffAsk = null;
+ epochRunId = undefined;
+ executionEpochs.clear();
+ abortedRuns.clear();
+ resetFillUndo(conversationId);
  panelHistory.clear();
  goneRetries.clear();
  lastTaskViews.delete(conversationId);
  lastStatus = "idle";
  statusBySession.clear();
  activityBySession.clear();
+ noteRunSettle(conversationId, { busy: false, checking: false });
+ void chrome.storage.session.remove(CONTROL_STORE).catch(() => {});
 }
 
 let lastConn: { state: ConnState; transport?: TransportKind; detail?: string } = { state: "connecting" };
@@ -1382,6 +1420,8 @@ function recordAndBroadcastHistory(item: Parameters<PanelHistory["record"]>[0]):
 
 function broadcastVisibleServer(msg: PanelHistoryServerMessage): void {
   msg = { ...msg, conversationId };
+
+  if (panelHistory.isSuppressed({ kind: "server", msg })) return;
   recordAndBroadcastHistory({ kind: "server", msg });
 }
 

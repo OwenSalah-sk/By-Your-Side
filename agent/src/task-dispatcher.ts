@@ -168,6 +168,21 @@ class TaskReceiptStore {
     return record.pending ? {...record.receipt,status:'unknown',message:'这条请求的执行结果尚无法确认；不会自动重做。'} : {...record.receipt};
   }
   isInternal(receipt: TaskReceipt): boolean { return this.memory.get(keyOf(receipt))?.internal === true; }
+  clear(): void {
+    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; }
+    this.memory.clear();
+    this.indexMem = {};
+    this.membership.clear();
+    this.indexDirty = false;
+    this.indexRecovery = "scanned";
+    this.loadedConversations.clear();
+
+    if (!this.directory) return;
+
+    for (const name of readdirSync(this.directory)) {
+      if (name.endsWith(".json") || name.endsWith(".tmp")) rmSync(join(this.directory, name), { force: true });
+    }
+  }
 }
 
 const CONTROL_ACTIONS = new Set<TaskActionRequest['action']>(['pause','abort','resume']);
@@ -177,6 +192,12 @@ export class TaskDispatcher {
   private readonly tails = new Map<string,Promise<unknown>>();
   private readonly controlTails = new Map<string,Promise<unknown>>();
   constructor(readonly store = new TaskReceiptStore()) {}
+  clear(): void {
+    this.active.clear();
+    this.tails.clear();
+    this.controlTails.clear();
+    this.store.clear();
+  }
   get(conversationId:string,requestId:string):TaskReceipt|undefined {
     const value=this.store.read(keyOf({conversationId,requestId}));
 
