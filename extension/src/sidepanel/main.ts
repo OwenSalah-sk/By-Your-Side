@@ -553,6 +553,7 @@ let pendingContinueDraft: string | null = null;
 
 const answerCommand = mountAnswerCommand({
   inputEl,
+  enterActsOnAnswer: () => sendShortcut === "enter",
   latestAnswer: () => document.querySelector<HTMLElement>(".msg.assistant.answer-latest"),
   saveSkill: (text) => slashSkills.saveFromText(text),
   continueInNew: (text) => {
@@ -5796,6 +5797,7 @@ window.addEventListener("pagehide", () => {
 
 function applySendShortcut(next: SendShortcut): void {
   sendShortcut = next;
+  answerCommand.syncHint();
   const keyLabel = sendShortcutText();
   steerSendBtn.title = `发出插话（${keyLabel}）`;
   if (!panelActivity.abortVisible) sendBtn.title = `发送（${keyLabel}）`;
