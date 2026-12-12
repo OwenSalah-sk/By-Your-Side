@@ -383,7 +383,15 @@ export class DurableAgentLoop implements AgentLoop {
     await this.configure();
     await this.loadTranscript();
     const watch = await watchEvents(this.harness, this.conversation.id, ctx);
-    watch.start(async (events) => { for (const event of events) await this.onDurable(event); });
+    watch.start(async events => {
+      for (const [i, event] of events.entries()) {
+        const next = events[i + 1];
+        // WHY: The durable watcher emits a start/end pair for the first message of a context replacement. It is already on screen.
+        if (event.type === "message_start" && next?.type === "message_end" && next.entry.kind === "sideagent.history") continue;
+        if (event.type === "message_end" && event.entry.kind === "sideagent.history") continue;
+        await this.onDurable(event);
+      }
+    });
   }
 
   private async beforeRequest(messages: readonly Message[]): Promise<{ messages: readonly Message[] } | undefined> {
@@ -404,14 +412,33 @@ export class DurableAgentLoop implements AgentLoop {
     }, ctx);
   }
 
+  async replaceHistory(turns: readonly import("../../shared/protocol.js").ChatTurn[]): Promise<void> {
+    await this.ready;
+    await this.flushPersistence();
+    if (!this.conversation || this.busy) throw new Error("请先停止任务，再删除消息。");
+    const model: Message[] = turns.map(({ role, text }) => role === "user"
+      ? { role, content: text, timestamp: Date.now() }
+      : { ...this.blankAssistant(), content: [{ type: "text", text }] });
+    await this.conversation.submit({ type: "write", entry: { kind: "sideagent.history", head: "self", model } }, ctx);
+    this.messages = model;
+    this.runStart = model.length;
+    this.lastAssistant = undefined;
+  }
+
   private async loadTranscript(): Promise<void> {
     const conversation = this.conversation;
     if (!conversation) return;
     const loaded: Array<{ id: number; message: AgentMessage }> = [];
+    let historyStart = 0;
     let cursor: Parameters<Conversation["entries"]>[2];
     for (let page = 0; page < 20; page += 1) {
       const batch = await conversation.entries({}, 200, cursor, ctx);
       for (const entry of batch.items) {
+        if (entry.kind === "sideagent.history") {
+          historyStart = Math.max(historyStart, entry.id);
+          for (const message of entry.model ?? []) if (message.role !== "system") loaded.push({ id: entry.id, message });
+          continue;
+        }
         const message = entry.model?.[0];
         if (message && message.role !== "system") loaded.push({ id: entry.id, message: withoutRetryMark(message) as AgentMessage });
       }
@@ -420,7 +447,7 @@ export class DurableAgentLoop implements AgentLoop {
     }
     loaded.sort((a, b) => a.id - b.id);
     if (!loaded.length) return;
-    this.messages = loaded.map(item => item.message);
+    this.messages = loaded.filter(item => item.id >= historyStart).map(item => item.message);
     this.runStart = Math.max(0, runFloor(this.messages as Message[], undefined));
   }
 

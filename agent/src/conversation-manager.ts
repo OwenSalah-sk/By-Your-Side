@@ -2189,7 +2189,10 @@ return receipt;
     return promise;
   }
 
+  private editingHistory = false;
+
   async handleMessage(message: ClientMessage): Promise<void> {
+    if (this.editingHistory && message.type !== "conversation_list") throw new Error("正在更新聊天记录，请稍后重试。");
     if (await this.handleReadingOrNudgeMessage(message)) return;
     if (await this.handleConversationLifecycleMessage(message)) return;
 
@@ -2347,8 +2350,24 @@ return receipt;
       return true;
     }
 
-    if (message.type === "conversations_clear") {
+    if (message.type === "conversations_clear" || message.type === "conversation_replace_history") {
+      this.editingHistory = true;
       try {
+        if (this.pending.size || this.runningTasks() || this.voicePlans.busy || this.taskMutations.size ||
+          this.taskQueue.list().some(job => ["queued", "starting", "running"].includes(job.state)) ||
+          [...this.entries.values()].some(entry => entry.runtime.session.isHeld())) {
+          throw new Error("有任务正在进行，请先停止任务再删除。");
+        }
+        if (message.type === "conversation_replace_history") {
+          const entry = this.entries.get(message.conversationId);
+          if (!entry) throw new Error("会话尚未加载，请重新打开后再试。");
+          await entry.runtime.session.replaceHistory(message.turns);
+          const progress = this.progress.get(message.conversationId)!;
+          progress.replaceTurns(message.turns);
+          await entry.runtime.session.persistTaskResults(progress.snapshot());
+          this.emit({ type: "conversations_cleared", requestId: message.requestId, ok: true, conversations: this.list() });
+          return true;
+        }
         const conversations = await this.clearAll();
         this.emit({ type: "conversations_cleared", requestId: message.requestId, ok: true, conversations });
         this.emit({ type: "conversation_list", conversations });
@@ -2360,6 +2379,8 @@ return receipt;
           conversations: this.list(),
           error: error instanceof Error ? error.message : String(error),
         });
+      } finally {
+        this.editingHistory = false;
       }
 
       return true;
@@ -2966,6 +2987,9 @@ return;
     }
   }
   async clearAll(): Promise<ConversationSummary[]> {
+    await Promise.all([...this.entries.values()].map(entry => entry.runtime.session.flushPersistence()));
+    this.dispatcher.store.clearMemory();
+    this.voicePlans.clearMemory();
     for (const observer of this.observers.values()) observer.dispose();
     for (const abort of this.voiceTurnAborts.values()) abort.abort();
     for (const { runtime } of this.entries.values()) {
@@ -2996,7 +3020,7 @@ return;
     this.taskViewQueued.clear();
     this.taskMutations.clear();
     this.taskQueue.clear();
-    await this.taskRecords.clear().catch(() => {});
+    await this.taskRecords.clear();
     await this.store?.clear?.();
     await this.create(DEFAULT_CONVERSATION_ID, "新会话");
     const list = this.list();

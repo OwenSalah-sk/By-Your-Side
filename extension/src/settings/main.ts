@@ -35,7 +35,7 @@ import { renderSettings } from "./view.js";
 import { mountSettingsNavigation } from "./navigation.js";
 import { mountModelPicker } from "./model-picker.js";
 import { notifySettings } from "./feedback.js";
-import { confirmSettingsAction } from "./confirm.js";
+import { confirmAction as confirmSettingsAction } from "../shared/confirm-action.js";
 import { mountReadingSettings } from "../sidepanel/reading-settings.js";
 import { CONNECTION_PREFIX, modelConfig, optionConfig, readConnectionChecks, readConnections, rememberConnections, reusableCustomApiKey, saveConnection, saveModelRole, updateConnectionCheck, withModelSettings, type ConnectionCheck } from "./connections.js";
 import { groupEntries, matchEntry, type Entry } from "./providers.js";
@@ -2051,7 +2051,7 @@ const chatHistoryClear = $<HTMLButtonElement>("chat-history-clear");
 chatHistoryClear.addEventListener("click", async () => {
   const confirmed = await confirmSettingsAction({
     title: "清空全部聊天记录？",
-    description: "所有会话和消息记录将从这个浏览器永久删除，无法恢复。记忆和模型连接不受影响。",
+    description: "此浏览器中的全部会话、草稿和会话内文件将永久删除，无法恢复。记忆、已保存的工具和模型连接会保留。",
     confirmLabel: "永久清空",
   });
   if (!confirmed) return;

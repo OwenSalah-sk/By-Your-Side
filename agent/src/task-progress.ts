@@ -270,6 +270,14 @@ export class TaskProgress {
     if (this.turns.length > 12) this.turns.splice(0, this.turns.length - 12);
   }
 
+  replaceTurns(turns: VoiceConversationContext["recentTurns"]): void {
+    this.turns.length = 0;
+    this.turnText = "";
+    this.latestResult = null;
+    this.ledger.beginRun(this.runId);
+    this.inheritTurns(turns);
+  }
+
   inheritTurns(turns: VoiceConversationContext["recentTurns"]): void {
     if (this.turns.length) return;
 

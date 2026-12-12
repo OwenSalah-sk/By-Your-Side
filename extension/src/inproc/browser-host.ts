@@ -282,7 +282,7 @@ export function startInprocHost(deps: InprocHostDeps): void {
     try {
       await clearConversationsDb();
       await clearAllSessionData();
-      await clearDurableStorage().catch(() => {});
+      await clearDurableStorage();
       client?.connection.send({ type: "conversations_cleared", requestId: message.requestId, ok: true, conversations: [] });
       client?.connection.send({ type: "conversation_list", conversations: [] });
     } catch (error) {

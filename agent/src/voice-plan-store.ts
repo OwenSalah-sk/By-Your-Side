@@ -18,6 +18,8 @@ const uncertain=():VoiceRouteResult=>({kind:'action',ok:false,status:'unknown',m
 
 export class VoicePlanStore {
  private memory=new Map<string,Record>();
+ get busy(): boolean { return this.active.size > 0; }
+ clearMemory(): void { this.memory.clear(); }
  private active=new Map<string,{fingerprint:string;promise:Promise<VoiceRouteResult>}>();
  constructor(private directory?:string){if(directory)mkdirSync(directory,{recursive:true,mode:0o700});}
  private key(source:string,id:string){return hash(`${source}:${id}`);}

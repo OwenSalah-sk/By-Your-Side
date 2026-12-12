@@ -30,6 +30,12 @@ class TaskReceiptStore {
   private readonly loadedConversations = new Set<string>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   constructor(readonly directory?: string) { if (directory) mkdirSync(directory,{recursive:true,mode:0o700}); }
+  clearMemory(): void {
+    this.memory.clear();
+    this.membership.clear();
+    this.loadedConversations.clear();
+    this.indexMem = null;
+  }
   private file(key: string): string { return join(this.directory!, `${hash(key)}.json`); }
   private remember(key: string, record: RecordEntry): void {
     this.memory.set(key, record);

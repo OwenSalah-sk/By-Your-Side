@@ -4,7 +4,7 @@ interface ConfirmOptions {
   confirmLabel: string;
 }
 
-export function confirmSettingsAction(options: ConfirmOptions): Promise<boolean> {
+export function confirmAction(options: ConfirmOptions): Promise<boolean> {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-dialog";
   dialog.setAttribute("aria-labelledby", "confirm-settings-title");

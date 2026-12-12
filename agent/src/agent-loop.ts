@@ -17,6 +17,7 @@ export interface AgentLoop extends Pick<
     appendCustomEntry(customType: string, data?: Parameters<SessionManager["appendCustomEntry"]>[1]): string | Promise<string>;
     getBranch(): ReturnType<SessionManager["getBranch"]>;
   };
+  replaceHistory?(turns: readonly import("../../shared/protocol.js").ChatTurn[]): Promise<void>;
   flushPersistence?(): Promise<void>;
   readonly systemPrompt: string;
   retryGate?: (message: AssistantMessage) => boolean;
@@ -94,6 +95,10 @@ class FailoverLoop implements AgentLoop {
     };
   }
   get sessionManager() { return this.inner.sessionManager; }
+  async replaceHistory(turns: readonly import("../../shared/protocol.js").ChatTurn[]) {
+    if (!this.inner.replaceHistory) throw new Error("当前会话不支持修改记录。");
+    await this.inner.replaceHistory(turns);
+  }
   flushPersistence() { return this.inner.flushPersistence?.() ?? Promise.resolve(); }
   get model() { return this.inner.model; }
 

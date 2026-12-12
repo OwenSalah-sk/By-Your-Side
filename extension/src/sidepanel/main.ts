@@ -1,3 +1,4 @@
+import { confirmAction } from "../shared/confirm-action.js";
 import { sourceExcerpts, receiveSourceExcerpts } from "./answer-sources.js";
 import { createMarginalia } from "./marginalia.js";
 import { installDropzone } from "./dropzone.js";
@@ -5199,7 +5200,7 @@ function ensureMessageDeleteButton(el: HTMLElement): void {
   button.append(icon(Trash2));
   button.addEventListener("click", (event) => {
     event.stopPropagation();
-    requestDeleteMessage(el);
+    void requestDeleteMessage(el);
   });
 
   if (actions) {
@@ -5216,11 +5217,19 @@ function ensureMessageDeleteButton(el: HTMLElement): void {
   el.append(wrap);
 }
 
-function requestDeleteMessage(el: HTMLElement): void {
+async function requestDeleteMessage(el: HTMLElement): Promise<void> {
   const seqs = [...(messageSeqs.get(el) ?? [])];
 
-  if (!seqs.length || !port) return;
-  port.postMessage({ kind: "delete_message", seqs, conversationId: selectedConversationId } satisfies PanelToBg);
+  const conversationId = selectedConversationId;
+  if (!seqs.length || !port || document.querySelector(".confirm-dialog")) return;
+  const confirmed = await confirmAction({
+    title: "删除这条消息？",
+    description: "只删除这一条，其他消息和已保存的记忆会保留。删除后无法恢复。",
+    confirmLabel: "删除",
+  });
+  if (confirmed && el.isConnected && selectedConversationId === conversationId) {
+    port?.postMessage({ kind: "delete_message", seqs, conversationId } satisfies PanelToBg);
+  }
 }
 
 function removeRenderedMessage(el: HTMLElement): void {

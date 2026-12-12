@@ -227,6 +227,41 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
     return this.nextSeq + SEQ_RESERVE;
   }
 
+  private readonly deletedDeliveries = new Set<string>();
+
+  isDeleted(item: PanelHistoryItem): boolean {
+    if (item.kind !== "server" || item.msg.type !== "agent_event") return false;
+    const event = item.msg.event;
+    const id = event.kind === "user_delivery" ? event.delivery.id : event.kind === "user_delivery_stream" ? event.stream.id : undefined;
+    return !!id && this.deletedDeliveries.has(id);
+  }
+
+  retainedTurns(drop: Set<number>): import("../../../shared/protocol.js").ChatTurn[] {
+    const turns: import("../../../shared/protocol.js").ChatTurn[] = [];
+    let partial = "";
+    const finish = () => {
+      if (partial.trim()) turns.push({ role: "assistant", text: partial });
+      partial = "";
+    };
+    for (const { seq, item } of this.entries) {
+      if (item.kind === "user") {
+        finish();
+        if (!drop.has(seq) && !item.undelivered) turns.push({ role: "user", text: item.text });
+        continue;
+      }
+      if (item.msg.type !== "agent_event") continue;
+      const event = item.msg.event;
+      if (event.kind === "text_delta" && !drop.has(seq)) partial += event.delta;
+      if (event.kind === "user_delivery") {
+        partial = "";
+        if (!drop.has(seq)) turns.push({ role: "assistant", text: event.delivery.text });
+      }
+      if (event.kind === "agent_end") finish();
+    }
+    finish();
+    return turns;
+  }
+
   deleteEntries(seqs: Iterable<number>): number[] {
     const drop = new Set<number>();
 
@@ -242,6 +277,8 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
       const entry = this.entries[read]!;
 
       if (drop.has(entry.seq)) {
+        const delivery = userDelivery(entry.item);
+        if (delivery) this.deletedDeliveries.add(delivery.id);
         removed.push(entry.seq);
       } else {
         this.entries[write] = entry;
@@ -255,6 +292,10 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
   }
 
   clear(): void {
+    for (const entry of this.entries) {
+      const delivery = userDelivery(entry.item);
+      if (delivery) this.deletedDeliveries.add(delivery.id);
+    }
     this.entries.length = 0;
   }
 }

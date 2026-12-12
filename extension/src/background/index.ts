@@ -35,7 +35,6 @@ import { isWriteTool, WRITE_TOOL_SET } from "../../../shared/effect-policy.js";
 import { dimPage, glowPage } from "./page-glow.js";
 import { CLEAR_CHAT_HISTORY, PANEL_PORT_NAME, parseDeleteMessage, parseRedeliver, type BgToPanel, type ConnState, type PanelToBg, type TransportKind } from "../relay.js";
 import type { PanelHistoryEntry, PanelHistoryServerMessage, UserTurnContext } from "../relay.js";
-import { clearAllSessionData, clearConversationsDb } from "../shared/durable-store.js";
 import { HISTORY_PERSIST_BUDGET_BYTES, PanelHistory, cleanStoredHistory, historyKeysToDrop, historyUpdatedAt, type StoredPanelHistory } from "./panel-history.js";
 import { Uplink, type UplinkHandlers } from "./uplink.js";
 import { rememberTaskTab, taskPageContext } from "./task-pages.js";
@@ -707,7 +706,21 @@ async function pruneStoredHistory(keep: number): Promise<void> {
  if (drop.length) await chrome.storage.local.remove(drop);
 }
 
-async function clearHostConversations(): Promise<Extract<ServerMessage, { type: "conversations_cleared" }> | null> {
+let changingHistory = false;
+
+async function changeHistory(action: () => Promise<void>): Promise<void> {
+ if (changingHistory) throw new Error("正在更新聊天记录，请稍后重试。");
+ changingHistory = true;
+ try {
+  await Promise.all([...controllers.values()].map(c => c.ready));
+  if (busyConversations.size || [...controllers.values()].some(c => c.running())) throw new Error("有任务正在进行，请先停止任务再删除。");
+  await action();
+ } finally {
+  changingHistory = false;
+ }
+}
+
+async function updateHostHistory(replacement?: { conversationId: string; turns: import("../../../shared/protocol.js").ChatTurn[] }) {
  const requestId = crypto.randomUUID();
  const wait = new Promise<Extract<ServerMessage, { type: "conversations_cleared" }> | null>(resolve => {
   const timer = setTimeout(() => {
@@ -721,13 +734,17 @@ async function clearHostConversations(): Promise<Extract<ServerMessage, { type: 
   });
  });
 
- if (!transport.sendClientMessage({ type: "conversations_clear", requestId })) {
+ const sent = transport.sendClientMessage(replacement
+   ? { type: "conversation_replace_history", requestId, ...replacement }
+   : { type: "conversations_clear", requestId });
+ if (!sent) {
   pendingClearChat.delete(requestId);
-
-  return null;
+  throw new Error("会话尚未连接，请稍后重试。");
  }
-
- return wait;
+ const reply = await wait;
+ if (!reply) throw new Error("还未收到删除结果，请重新打开侧栏核对。");
+ if (!reply.ok) throw new Error(reply.error || "无法更新聊天记录。");
+ return reply;
 }
 
 async function clearStoredChatKeys(): Promise<void> {
@@ -757,15 +774,7 @@ async function clearAllChatHistory(): Promise<void> {
   historyPruneTimer = undefined;
  }
 
- await Promise.all([...controllers.values()].map(c => c.ready.catch(() => {})));
- const reply = await clearHostConversations();
-
- if (reply && !reply.ok) throw new Error(reply.error || "清空聊天记录失败");
-
- if (!reply) {
-  await clearConversationsDb();
-  await clearAllSessionData();
- }
+ const reply = await updateHostHistory();
 
  for (const c of controllers.values()) c.clearHistory();
  await clearStoredChatKeys();
@@ -793,7 +802,8 @@ async function clearAllChatHistory(): Promise<void> {
 
 chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
  if (sender.id !== chrome.runtime.id || !raw || typeof raw !== "object" || (raw as { type?: unknown }).type !== CLEAR_CHAT_HISTORY) return;
- void clearAllChatHistory().then(
+ if (sender.url?.split(/[?#]/, 1)[0] !== chrome.runtime.getURL("settings.html")) return;
+ void changeHistory(clearAllChatHistory).then(
   () => sendResponse({ ok: true }),
   error => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }),
  );
@@ -1005,17 +1015,20 @@ function hasPersistableHistory(): boolean {
 }
 
 function flushHistory() {
+ void saveHistory().catch(error => console.error("[sideagent] 面板历史落盘失败", error));
+}
+
+async function saveHistory() {
  if (historyFlushTimer) clearTimeout(historyFlushTimer);
  historyFlushTimer = undefined;
 
  if (!hasPersistableHistory()) {
-  void chrome.storage.local.remove(historyKey).catch(() => {});
-  void chrome.storage.session.remove(historyKey).catch(() => {});
+  await Promise.all([chrome.storage.local.remove(historyKey), chrome.storage.session.remove(historyKey)]);
 
   return;
  }
  const stored: StoredPanelHistory = { updatedAt: Date.now(), entries: panelHistory.persistWindow(HISTORY_PERSIST_BUDGET_BYTES), seqFloor: panelHistory.seqFloor() };
- void chrome.storage.local.set({[historyKey]:stored}).catch(error => { console.error("[sideagent] 面板历史落盘失败", error); });
+ await chrome.storage.local.set({[historyKey]:stored});
  scheduleHistoryPrune();
 }
 
@@ -1024,6 +1037,14 @@ function clearHistory(): void {
   clearTimeout(historyFlushTimer);
   historyFlushTimer = undefined;
  }
+ cancelHandbackCapture();
+ cancelDrainingTakeover();
+ if (exchange.pending) clearPendingControl(exchange.pending.requestId);
+ if (remoteControl) { clearTimeout(remoteControl.timer); remoteControl.settle(); remoteControl = null; }
+ gate = new ControlGate();
+ team = new TeamControl();
+ executionEpochs.clear();
+ epochRunId = null;
  panelHistory.clear();
  goneRetries.clear();
  lastTaskViews.delete(conversationId);
@@ -1042,7 +1063,7 @@ const abortedRuns=new Set<string>();
 let abortDrain:Promise<void>=Promise.resolve();
 let remoteControl:{request:Extract<ServerMessage,{type:'task_control'}>;timer:ReturnType<typeof setTimeout>;abortAck?:(ok:boolean)=>void;settled:Promise<void>;settle:()=>void}|null=null;
 const activityBySession = new Map<string, TeamMemberActivity>();
-const gate = new ControlGate();
+let gate = new ControlGate();
 let team = new TeamControl();
 const CONTROL_STORE = `controlGate:${conversationId}`;
 const CONTROL_TIMEOUT_MS = 10_000;
@@ -1381,6 +1402,7 @@ function recordAndBroadcastHistory(item: Parameters<PanelHistory["record"]>[0]):
 }
 
 function broadcastVisibleServer(msg: PanelHistoryServerMessage): void {
+  if (panelHistory.isDeleted({ kind: "server", msg })) return;
   msg = { ...msg, conversationId };
   recordAndBroadcastHistory({ kind: "server", msg });
 }
@@ -2773,11 +2795,15 @@ function attachPanel(port: chrome.runtime.Port) {
         const request = parseDeleteMessage(msg);
 
         if (!request) break;
-        const removed = panelHistory.deleteEntries(request.seqs);
-
-        if (!removed.length) break;
-        flushHistory();
-        broadcast({ kind: "message_deleted", seqs: request.seqs } satisfies BgToPanel);
+        void changeHistory(async () => {
+          const drop = new Set(request.seqs);
+          if (!panelHistory.since().some(entry => drop.has(entry.seq))) return;
+          const turns = panelHistory.retainedTurns(drop);
+          await updateHostHistory({ conversationId, turns });
+          const removed = panelHistory.deleteEntries(drop);
+          await saveHistory();
+          broadcast({ kind: "message_deleted", seqs: removed });
+        }).catch(error => emitNotice(error instanceof Error ? error.message : "删除失败，请重试。", "error"));
         break;
       }
 

@@ -114,7 +114,7 @@ export async function openConversationStore(log: (message: string) => void): Pro
       }
 
       await clearAllSessionData();
-      await clearDurableStorage().catch(() => {});
+      await clearDurableStorage();
     },
     taskQueue: {
       load: () => queue,

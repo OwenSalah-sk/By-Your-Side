@@ -4351,3 +4351,11 @@ details.plan-card:not([open]) > .plan-fill-scope { display: none; }
 .bys-tray-row:hover td { background: var(--surface-2); }
 .bys-fast-bar { margin: 0 var(--s-1) var(--s-2); padding: var(--s-2) var(--s-3); border: 1px solid var(--content-border); border-radius: var(--r-sm); background: var(--surface); display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
 .bys-fast-text { font: var(--fs-meta)/var(--lh-meta) var(--font); color: var(--text-secondary); flex: 1; }
+
+.confirm-dialog { width: min(390px, calc(100vw - 32px)); padding: var(--s-5); border: 1px solid var(--well-outline); border-radius: var(--r); color: var(--text-primary); background: var(--content-bg); }
+.confirm-dialog::backdrop { background: color-mix(in srgb, var(--text-primary) 22%, transparent); }
+.confirm-dialog h2 { margin: 0; font-size: var(--fs-read); }
+.confirm-dialog p { color: var(--text-secondary); line-height: var(--lh-read); }
+.confirm-actions { display: flex; justify-content: flex-end; gap: var(--s-2); }
+.confirm-actions button { padding: 6px 12px; background: transparent; border: 1px solid var(--well-outline); color: inherit; border-radius: var(--r-sm); cursor: pointer; }
+.confirm-actions .btn-danger { color: var(--err); border-color: currentColor; }
