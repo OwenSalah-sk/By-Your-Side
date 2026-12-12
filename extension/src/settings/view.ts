@@ -111,7 +111,7 @@ export function renderSettings(): void {
   <section class="sx" aria-labelledby="cursor-title">
     <div class="sx-head"><h2 id="cursor-title">助手鼠标</h2></div>
     <div class="surface rows">
-      ${toggleRow("idle-cursor", "在网页上显示助手鼠标", "平时在网页右下角显示助手鼠标；关掉后待机时不显示，只在操作页面时出现，立即生效。")}
+      ${toggleRow("idle-cursor", "待机时显示助手鼠标", "关掉后，助手操作网页时仍会显示鼠标。")}
     </div>
   </section>
     </div>
