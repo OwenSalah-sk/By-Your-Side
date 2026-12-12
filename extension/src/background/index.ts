@@ -721,6 +721,7 @@ async function changeHistory(action: () => Promise<void>): Promise<void> {
 }
 
 async function updateHostHistory(replacement?: { conversationId: string; turns: import("../../../shared/protocol.js").ChatTurn[] }) {
+ if (!await transport.ensureInprocPort(4_000)) throw new Error("会话尚未连接，请稍后重试。");
  const requestId = crypto.randomUUID();
  const wait = new Promise<Extract<ServerMessage, { type: "conversations_cleared" }> | null>(resolve => {
   const timer = setTimeout(() => {
@@ -1022,12 +1023,19 @@ async function saveHistory() {
  if (historyFlushTimer) clearTimeout(historyFlushTimer);
  historyFlushTimer = undefined;
 
- if (!hasPersistableHistory()) {
+ const deletedDeliveryIds = panelHistory.deletedDeliveries();
+
+ if (!hasPersistableHistory() && !deletedDeliveryIds.length) {
   await Promise.all([chrome.storage.local.remove(historyKey), chrome.storage.session.remove(historyKey)]);
 
   return;
  }
- const stored: StoredPanelHistory = { updatedAt: Date.now(), entries: panelHistory.persistWindow(HISTORY_PERSIST_BUDGET_BYTES), seqFloor: panelHistory.seqFloor() };
+ const stored: StoredPanelHistory = {
+  updatedAt: Date.now(),
+  entries: panelHistory.persistWindow(HISTORY_PERSIST_BUDGET_BYTES),
+  seqFloor: panelHistory.seqFloor(),
+  ...(deletedDeliveryIds.length ? { deletedDeliveryIds } : {}),
+ };
  await chrome.storage.local.set({[historyKey]:stored});
  scheduleHistoryPrune();
 }
@@ -1039,18 +1047,36 @@ function clearHistory(): void {
  }
  cancelHandbackCapture();
  cancelDrainingTakeover();
+
  if (exchange.pending) clearPendingControl(exchange.pending.requestId);
- if (remoteControl) { clearTimeout(remoteControl.timer); remoteControl.settle(); remoteControl = null; }
- gate = new ControlGate();
- team = new TeamControl();
+
+ if (remoteControl) {
+  clearTimeout(remoteControl.timer);
+  const currentRemote = remoteControl;
+  remoteControl = null;
+  currentRemote.settle();
+ }
+
+ const sessions = new Set<string>([LEAD_SESSION_ID, ...statusBySession.keys(), ...(team.view()?.members.map(member => member.sessionId) ?? [])]);
+ for (const sid of sessions) setSessionClaimBlocked(sid, false);
+ void memberTabIds().then(ids => hideControlBannersForOwner(conversationId, ids)).catch(() => {});
+ void hidePresence([...sessions].map(key)).catch(() => {});
+
+ gate.abort();
+ team.clear();
+ handoffAsk = null;
+ epochRunId = undefined;
  executionEpochs.clear();
- epochRunId = null;
+ abortedRuns.clear();
+ resetFillUndo(conversationId);
  panelHistory.clear();
  goneRetries.clear();
  lastTaskViews.delete(conversationId);
  lastStatus = "idle";
  statusBySession.clear();
  activityBySession.clear();
+ noteRunSettle(conversationId, { busy: false, checking: false });
+ void chrome.storage.session.remove(CONTROL_STORE).catch(() => {});
 }
 
 let lastConn: { state: ConnState; transport?: TransportKind; detail?: string } = { state: "connecting" };
@@ -1063,7 +1089,7 @@ const abortedRuns=new Set<string>();
 let abortDrain:Promise<void>=Promise.resolve();
 let remoteControl:{request:Extract<ServerMessage,{type:'task_control'}>;timer:ReturnType<typeof setTimeout>;abortAck?:(ok:boolean)=>void;settled:Promise<void>;settle:()=>void}|null=null;
 const activityBySession = new Map<string, TeamMemberActivity>();
-let gate = new ControlGate();
+const gate = new ControlGate();
 let team = new TeamControl();
 const CONTROL_STORE = `controlGate:${conversationId}`;
 const CONTROL_TIMEOUT_MS = 10_000;
@@ -1402,8 +1428,9 @@ function recordAndBroadcastHistory(item: Parameters<PanelHistory["record"]>[0]):
 }
 
 function broadcastVisibleServer(msg: PanelHistoryServerMessage): void {
-  if (panelHistory.isDeleted({ kind: "server", msg })) return;
   msg = { ...msg, conversationId };
+
+  if (panelHistory.isSuppressed({ kind: "server", msg })) return;
   recordAndBroadcastHistory({ kind: "server", msg });
 }
 

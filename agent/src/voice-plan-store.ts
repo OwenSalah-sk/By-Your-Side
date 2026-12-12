@@ -19,7 +19,6 @@ const uncertain=():VoiceRouteResult=>({kind:'action',ok:false,status:'unknown',m
 export class VoicePlanStore {
  private memory=new Map<string,Record>();
  get busy(): boolean { return this.active.size > 0; }
- clearMemory(): void { this.memory.clear(); }
  private active=new Map<string,{fingerprint:string;promise:Promise<VoiceRouteResult>}>();
  constructor(private directory?:string){if(directory)mkdirSync(directory,{recursive:true,mode:0o700});}
  private key(source:string,id:string){return hash(`${source}:${id}`);}
@@ -66,6 +65,16 @@ return record?this.result(record):undefined;}catch{return uncertain();}}
   const records=this.directory?readdirSync(this.directory).filter(f=>f.endsWith('.json')).flatMap(f=>{try{return [this.read(f.slice(0,-5))!];}catch{return [];}}):[...this.memory.values()];
 
   return records.filter(r=>r.source===source&&r.steps.length>1).map(r=>this.result(r));
+ }
+ clear():void{
+  this.memory.clear();
+  this.active.clear();
+
+  if(!this.directory)return;
+
+  for(const name of readdirSync(this.directory)){
+   if(name.endsWith('.json')||name.endsWith('.tmp'))rmSync(join(this.directory,name),{force:true});
+  }
  }
  run(source:string,id:string,input:unknown,execute:()=>Promise<VoiceRouteResult>):Promise<VoiceRouteResult>{
   const key=this.key(source,id),fingerprint=hash(JSON.stringify(input));

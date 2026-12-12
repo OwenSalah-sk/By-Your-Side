@@ -30,12 +30,6 @@ class TaskReceiptStore {
   private readonly loadedConversations = new Set<string>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   constructor(readonly directory?: string) { if (directory) mkdirSync(directory,{recursive:true,mode:0o700}); }
-  clearMemory(): void {
-    this.memory.clear();
-    this.membership.clear();
-    this.loadedConversations.clear();
-    this.indexMem = null;
-  }
   private file(key: string): string { return join(this.directory!, `${hash(key)}.json`); }
   private remember(key: string, record: RecordEntry): void {
     this.memory.set(key, record);
@@ -174,6 +168,21 @@ class TaskReceiptStore {
     return record.pending ? {...record.receipt,status:'unknown',message:'这条请求的执行结果尚无法确认；不会自动重做。'} : {...record.receipt};
   }
   isInternal(receipt: TaskReceipt): boolean { return this.memory.get(keyOf(receipt))?.internal === true; }
+  clear(): void {
+    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; }
+    this.memory.clear();
+    this.indexMem = {};
+    this.membership.clear();
+    this.indexDirty = false;
+    this.indexRecovery = "scanned";
+    this.loadedConversations.clear();
+
+    if (!this.directory) return;
+
+    for (const name of readdirSync(this.directory)) {
+      if (name.endsWith(".json") || name.endsWith(".tmp")) rmSync(join(this.directory, name), { force: true });
+    }
+  }
 }
 
 const CONTROL_ACTIONS = new Set<TaskActionRequest['action']>(['pause','abort','resume']);
@@ -183,6 +192,12 @@ export class TaskDispatcher {
   private readonly tails = new Map<string,Promise<unknown>>();
   private readonly controlTails = new Map<string,Promise<unknown>>();
   constructor(readonly store = new TaskReceiptStore()) {}
+  clear(): void {
+    this.active.clear();
+    this.tails.clear();
+    this.controlTails.clear();
+    this.store.clear();
+  }
   get(conversationId:string,requestId:string):TaskReceipt|undefined {
     const value=this.store.read(keyOf({conversationId,requestId}));
 

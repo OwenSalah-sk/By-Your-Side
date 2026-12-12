@@ -88,3 +88,14 @@ export async function clearConversationsDb(): Promise<void> {
     db.close();
   }
 }
+
+export async function clearDurableStorage(): Promise<void> {
+  if (!navigator.storage?.getDirectory) return;
+
+  try {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry('pi-durable', { recursive: true });
+  } catch (error) {
+    if ((error as { name?: string })?.name !== 'NotFoundError') throw error;
+  }
+}
