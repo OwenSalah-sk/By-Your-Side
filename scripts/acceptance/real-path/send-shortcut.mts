@@ -35,6 +35,17 @@ const pressEnterWith = async (session: string, modifiers: number, text?: string)
   await rp.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key }, session);
 };
 
+async function checkComposition(session: string, ctrlKey: boolean) {
+  const events = await rp.evaluate(session, `(() => {
+    const input = document.querySelector("#input");
+    return [{ isComposing: true }, { keyCode: 229 }].map(ime => {
+      const event = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: ${ctrlKey}, bubbles: true, cancelable: true, ...ime });
+      return input.dispatchEvent(event) && input.value;
+    });
+  })()`);
+  assert.deepEqual(events, ['组词中', '组词中'], '选词时 Enter 不得被拦截或发送草稿');
+}
+
 const waitPanelReady = async (session: string) => {
   await until(
     async () => await rp.evaluate(session, 'document.querySelector("#conversation-new")?.disabled === false && document.querySelector("#send-btn")?.disabled === false && !document.querySelector("#status-pill")?.classList.contains("running")') || undefined,
@@ -55,6 +66,9 @@ try {
 
   assert.equal(await rp.evaluate(settings, 'document.querySelector("[data-send-shortcut=\\"enter\\"]")?.getAttribute("aria-checked")'), 'true', '默认选中 Enter 发送');
   assert.equal(await rp.evaluate(settings, 'document.querySelector("[data-send-shortcut=\\"ctrl-enter\\"]")?.getAttribute("aria-checked")'), 'false', '默认未选中 Ctrl+Enter 发送');
+  const mac = await rp.evaluate(settings, 'navigator.platform.includes("Mac")');
+  const combination = mac ? '⌘+Enter / Ctrl+Enter' : 'Ctrl+Enter';
+  assert.equal(await rp.evaluate(settings, `document.querySelector('[data-send-shortcut="ctrl-enter"]')?.innerText.includes('${combination} 发送')`), true, '设置按平台显示发送组合键');
   await rp.screenshot(settings, join(out, '01-tasks-default.png'));
 
   const secondTarget = await rp.cdp.send('Target.createTarget', { url: `chrome-extension://${rp.extensionId}/settings.html#tasks`, newWindow: true, background: true });
@@ -65,6 +79,9 @@ try {
   await waitPanelReady(panel);
 
   await rp.focusForTyping(panel, '#input');
+  await rp.typeText(panel, '组词中');
+  await checkComposition(panel, false);
+  await rp.evaluate(panel, 'document.querySelector("#input").select()');
   await rp.typeText(panel, '默认第一行');
   await pressEnterWith(panel, 8, '\r');
   await rp.typeText(panel, '默认第二行');
@@ -83,6 +100,17 @@ try {
 
   const requestsBeforeEnter = model.requests.length;
   await rp.focusForTyping(panel, '#input');
+  await rp.pressEnter(panel);
+  assert.equal(await rp.evaluate(panel, 'document.querySelector("#input").value'), '\n', '上一条回答后，空输入框按 Enter 也应换行');
+  await rp.pressEnter(panel);
+  assert.equal(await rp.evaluate(panel, 'document.querySelector("#input").value'), '\n\n', '只有空白时可连续换行');
+  assert.equal(await rp.evaluate(panel, 'document.querySelector(".answer-latest .answer-enter-hint")?.hidden'), true, '组合键发送时不提示回车复制');
+  await rp.screenshot(panel, join(out, 'panel-newline.png'));
+  await rp.evaluate(panel, 'document.querySelector("#input").select()');
+  await rp.typeText(panel, '组词中');
+  await checkComposition(panel, true);
+  await rp.evaluate(panel, 'document.querySelector("#input").select()');
+  checked.push('空输入框连续换行、两种发送方式下输入法组词不误发');
   await rp.typeText(panel, '多行第一行');
   await rp.pressEnter(panel);
   await rp.typeText(panel, '多行第二行');
@@ -124,6 +152,8 @@ try {
   await click(settings, '[data-send-shortcut="enter"]');
   await until(async () => await rp.evaluate(panel, 'document.querySelector("#send-btn")?.title === "发送（Enter）"') || undefined, 5_000, '切回 Enter 后侧栏同步');
   await rp.focusForTyping(panel, '#input');
+  await rp.pressEnter(panel);
+  assert.equal(await rp.evaluate(panel, 'document.querySelector("#input").value'), '', '切回默认后空输入框保留回车快捷操作');
   await rp.typeText(panel, '切回默认发送');
   await rp.pressEnter(panel);
   await until(async () => await rp.evaluate(panel, 'document.body.textContent.includes("收到切回后发送")') || undefined, 20_000, '切回默认后按 Enter 立即发送');

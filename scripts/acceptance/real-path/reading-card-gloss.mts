@@ -390,8 +390,15 @@ try {
   await shot("2-depth");
   check("点芯片换成深度", chip.text === "深度回答" && chip.pressed === "true", chip);
   await click(await until(() => pointOf("textarea"), 5_000, "输入框"));
+  await rp.evaluate(panel, `chrome.storage.local.set({sideagent_send_shortcut:"ctrl-enter"})`);
   await rp.typeText(work, FOLLOW_UP);
   await rp.pressEnter(work);
+  const followUpDraft = await inCard<string>(`function(){return this.querySelector('textarea').value}`);
+  check("划词追问切换发送方式后 Enter 只换行", followUpDraft === FOLLOW_UP + "\n", { followUpDraft });
+  for (const type of ["keyDown", "keyUp"]) {
+    await rp.cdp.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 2 }, work);
+  }
+  await rp.evaluate(panel, `chrome.storage.local.remove("sideagent_send_shortcut")`);
   await until(async () => (await inCard<string>(`function(){return this.querySelectorAll('.answer')[1]?.textContent??''}`)).includes("完整结尾") || undefined, 20_000, "深度回答写完");
   const deepRequest = seen.find((item) => item.depth === "deep");
   check("深度追问带 deep，打到主模型", !!deepRequest && deepRequest.model === "main-reader", { requests: seen.map(({ model: id, depth }) => ({ model: id, depth })) });
