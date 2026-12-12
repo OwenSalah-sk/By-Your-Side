@@ -550,7 +550,12 @@ if(required.includes(key))candidates.set(key,attachment);
   async replaceHistory(turns: readonly import("../../shared/protocol.js").ChatTurn[]): Promise<void> {
     if (!this.session?.replaceHistory) throw new Error("会话尚未连接，请稍后重试。");
     if (this.runningOrStarting(this.session) || this.isHeld()) throw new Error("请先停止任务，再删除消息。");
-    await this.session.replaceHistory(turns);
+    const seesImages = this.modelSeesImages();
+    await this.session.replaceHistory(turns.map(turn => turn.role === "assistant" ? turn : {
+      role: turn.role,
+      text: withAttachments(withPageContext(turn.text, turn.context), turn.attachments, seesImages),
+      images: seesImages ? extractImages(turn.attachments) : [],
+    }));
     this.goalLedger.restore(this.session.agent.state.messages);
   }
 

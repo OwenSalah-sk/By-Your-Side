@@ -2733,7 +2733,7 @@ function attachPanel(port: chrome.runtime.Port) {
             const mentioned = wireClient.type === "task_action" ? wireClient.request.pages : undefined;
             if (entry.item.kind === "user" && (enriched.context || mentioned?.length)) {
               const { title, url, selection } = enriched.context ?? { title: "", url: "", selection: undefined };
-              const context: UserTurnContext = { title, url };
+              const context: UserTurnContext = { title, url, tabId: enriched.context?.tabId };
 
               if (selection?.text) context.selection = selection.text;
               if (mentioned?.length) {

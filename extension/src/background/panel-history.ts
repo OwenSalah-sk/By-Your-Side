@@ -267,7 +267,15 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
     for (const { seq, item } of this.entries) {
       if (item.kind === "user") {
         finish();
-        if (!drop.has(seq) && !item.undelivered) turns.push({ role: "user", text: item.text });
+        if (drop.has(seq) || item.undelivered) continue;
+        const page = item.context;
+        turns.push({
+          role: "user", text: item.text, attachments: item.attachments,
+          context: page ? {
+            tabId: page.tabId ?? -1, title: page.title, url: page.url,
+            ...(page.selection ? { selection: { text: page.selection } } : {}),
+          } : undefined,
+        });
         continue;
       }
       if (item.msg.type !== "agent_event") continue;

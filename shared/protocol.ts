@@ -261,7 +261,9 @@ export function isHeldReason(v: unknown): v is HeldReason {
 export interface ModelConnectionTarget { provider: string; modelId: string; baseUrl?: string }
 export interface ModelConnectionIdentity { provider: string; modelId: string; runId: string; endpointHash?: string }
 
-export type ChatTurn = { role: "user" | "assistant"; text: string };
+export type ChatTurn =
+  | { role: "user"; text: string; context?: PageContext; attachments?: Attachment[] }
+  | { role: "assistant"; text: string };
 
 export type ClientMessage = ConversationEnvelope & (
   | VoiceClientMessage
@@ -903,7 +905,10 @@ const CLIENT_CHECKS: { [T in ClientMessage["type"]]?: (msg: ClientOf<T>) => bool
   conversation_list: (msg) => msg.requestId === undefined || validRequestId(msg.requestId),
   conversations_clear: (msg) => validRequestId(msg.requestId),
   conversation_replace_history: msg => validRequestId(msg.requestId) && validConversationId(msg.conversationId)
-    && Array.isArray(msg.turns) && msg.turns.every(turn => turn && (turn.role === "user" || turn.role === "assistant") && typeof turn.text === "string"),
+    && Array.isArray(msg.turns) && msg.turns.every(turn => turn && typeof turn.text === "string" && (
+      turn.role === "assistant" || (turn.role === "user" && (turn.context === undefined || isPageContext(turn.context))
+        && (turn.attachments === undefined || (Array.isArray(turn.attachments) && turn.attachments.every(isAttachment))))
+    )),
   set_model: (msg) => typeof msg.model === "string" && Boolean(msg.model),
   set_thinking: (msg) => typeof msg.model === "string" && msg.model.includes("/") && msg.model.length <= 240 && (msg.level === null || isThinkingLevel(msg.level)) && (msg.restore === undefined || msg.restore === true),
   retry_after_error: (msg) => (msg.auto === undefined || msg.auto === true) && (msg.target === undefined || (isModelConnectionTarget(msg.target) && validRequestId(msg.expectedRunId) && validRequestId(msg.keySaveRequestId))) && (msg.expectedRunId === undefined || validRequestId(msg.expectedRunId)),

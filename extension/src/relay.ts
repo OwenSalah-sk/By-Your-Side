@@ -61,6 +61,7 @@ export type PanelHistoryItem =
   | { kind: "server"; msg: PanelHistoryServerMessage };
 
 export interface UserTurnContext {
+  tabId?: number;
   title: string;
   url: string;
   selection?: string;

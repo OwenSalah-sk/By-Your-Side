@@ -3,6 +3,12 @@ import { isTransientModelError } from "../../shared/provider-busy.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentSession, AgentSessionEvent, AgentSessionEventListener, ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 
+export interface HistoryMessage {
+  role: "user" | "assistant";
+  text: string;
+  images?: import("@earendil-works/pi-ai").ImageContent[];
+}
+
 export interface AgentLoop extends Pick<
   AgentSession,
   | "abort" | "clearQueue" | "dispose" | "getActiveToolNames" | "getToolDefinition" | "isStreaming"
@@ -17,7 +23,7 @@ export interface AgentLoop extends Pick<
     appendCustomEntry(customType: string, data?: Parameters<SessionManager["appendCustomEntry"]>[1]): string | Promise<string>;
     getBranch(): ReturnType<SessionManager["getBranch"]>;
   };
-  replaceHistory?(turns: readonly import("../../shared/protocol.js").ChatTurn[]): Promise<void>;
+  replaceHistory?(turns: readonly HistoryMessage[]): Promise<void>;
   flushPersistence?(): Promise<void>;
   readonly systemPrompt: string;
   retryGate?: (message: AssistantMessage) => boolean;
@@ -95,7 +101,7 @@ class FailoverLoop implements AgentLoop {
     };
   }
   get sessionManager() { return this.inner.sessionManager; }
-  async replaceHistory(turns: readonly import("../../shared/protocol.js").ChatTurn[]) {
+  async replaceHistory(turns: readonly HistoryMessage[]) {
     if (!this.inner.replaceHistory) throw new Error("当前会话不支持修改记录。");
     await this.inner.replaceHistory(turns);
   }

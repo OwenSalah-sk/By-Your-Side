@@ -9,7 +9,7 @@ import { isModelTimeoutError } from "../../shared/user-facing.js";
 import { createRegistry, defineExtension, defineTool, Harness, hook, MemoryStorage, ProviderDoc, watchEvents, GenerationTask, type AgentEvent as DurableEvent, type Conversation, type EntryRecord, type Storage, type SubmissionId, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { AgentSessionEvent, AgentSessionEventListener, PromptOptions, SessionEntry, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { GUIDE_STOPPED_TEXT, guideResultForModel } from "./rpc.js";
-import { RunNotStarted, type AgentLoop } from "./agent-loop.js";
+import { RunNotStarted, type AgentLoop, type HistoryMessage } from "./agent-loop.js";
 import { ExtensionHost, OBSERVED_EVENTS, type HookArgs, type HookMessage } from "./extension-host.js";
 import type { ModelRequestObservation } from "./model-request-trace.js";
 import { ContextFit, RUN_CONTEXT_HEADER } from "./context-fit.js";
@@ -412,12 +412,12 @@ export class DurableAgentLoop implements AgentLoop {
     }, ctx);
   }
 
-  async replaceHistory(turns: readonly import("../../shared/protocol.js").ChatTurn[]): Promise<void> {
+  async replaceHistory(turns: readonly HistoryMessage[]): Promise<void> {
     await this.ready;
     await this.flushPersistence();
     if (!this.conversation || this.busy) throw new Error("请先停止任务，再删除消息。");
-    const model: Message[] = turns.map(({ role, text }) => role === "user"
-      ? { role, content: text, timestamp: Date.now() }
+    const model: Message[] = turns.map(({ role, text, images }) => role === "user"
+      ? { role, content: images?.length ? [{ type: "text", text }, ...images] : text, timestamp: Date.now() }
       : { ...this.blankAssistant(), content: [{ type: "text", text }] });
     await this.conversation.submit({ type: "write", entry: { kind: "sideagent.history", head: "self", model } }, ctx);
     this.messages = model;
