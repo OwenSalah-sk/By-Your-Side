@@ -10,10 +10,10 @@ const out = join(REPO, 'out/acceptance/real-path', `${new Date().toISOString().r
 await mkdir(out, { recursive: true });
 
 const model = await startScriptedModel([
-  { match: '默认第一行', steps: [{ text: '收到默认发送' }] },
-  { match: '多行第一行', steps: [{ text: '收到Ctrl组合发送' }] },
-  { match: '组合键第一行', steps: [{ text: '收到Meta组合发送' }] },
-  { match: '重载后第一行', steps: [{ text: '收到重载后发送' }] },
+  { match: '默认第一行\n默认第二行', steps: [{ text: '收到默认发送' }] },
+  { match: '多行第一行\n多行第二行', steps: [{ text: '收到Ctrl组合发送' }] },
+  { match: '组合键第一行\n组合键第二行', steps: [{ text: '收到Meta组合发送' }] },
+  { match: '重载后第一行\n重载后第二行', steps: [{ text: '收到重载后发送' }] },
   { match: '切回默认发送', steps: [{ text: '收到切回后发送' }] },
 ]);
 
@@ -91,8 +91,7 @@ try {
   await pressEnterWith(panel, 2);
   await until(async () => await rp.evaluate(panel, 'document.body.textContent.includes("收到Ctrl组合发送")') || undefined, 20_000, '按 Ctrl+Enter 发送多行消息');
   await waitPanelReady(panel);
-  const ctrlRequest = JSON.stringify(model.requests.at(-1)?.body ?? '');
-  assert.ok(ctrlRequest.includes('多行第一行\\n多行第二行'), '模型收到完整多行内容');
+  assert.equal(model.requests.at(-1)?.rule, '多行第一行\n多行第二行', '模型收到完整多行内容');
   checked.push('切换 Ctrl+Enter 后 Enter 换行、Ctrl+Enter 发送多行内容');
 
   await rp.focusForTyping(panel, '#input');
