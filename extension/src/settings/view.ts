@@ -108,6 +108,12 @@ export function renderSettings(): void {
     </div>
     <p id="translation-status" class="settings-status" role="status" aria-live="polite"></p>
   </section>
+  <section class="sx" aria-labelledby="cursor-title">
+    <div class="sx-head"><h2 id="cursor-title">助手鼠标</h2></div>
+    <div class="surface rows">
+      ${toggleRow("idle-cursor", "待机时显示助手鼠标", "关掉后，助手操作网页时仍会显示鼠标。")}
+    </div>
+  </section>
     </div>
     <div class="settings-panel" data-settings-panel="tasks" hidden>
   <section class="sx" aria-labelledby="send-shortcut-title">

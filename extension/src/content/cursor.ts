@@ -39,6 +39,7 @@ import { feedbackLifetimeMs, type FeedbackPillView } from "../shared/feedback-pi
 import { EDGE_PILL_GET, EDGE_PILL_OPEN, EDGE_PILL_SHOW, EDGE_TASK_ABORT, EDGE_TASK_STEER, isEdgePill, isEdgeTask, type EdgePill } from "../shared/edge-pill.js";
 import { CURSOR_SPOT_SAVE, CURSOR_SPOT_TAKE, isCursorSpots, type CursorSpot } from "../shared/cursor-spot.js";
 import { EDGE_ENTRY_KEY, EDGE_Y_KEY, edgeY, isEdgeEntryOff } from "../shared/edge-entry.js";
+import { IDLE_CURSOR_KEY, isIdleCursorOff } from "../shared/idle-cursor.js";
 import { createEdgeTab, type EdgeTab, type EdgeTabOther, type EdgeTabView } from "./edge-tab.js";
 import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
 
@@ -153,6 +154,9 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
   let marksLayer: HTMLDivElement | null = null;
   let guideCanvas: GuideCanvas | null = null;
   let viewportHooked = false;
+  let idleCursorOff = false;
+  let idleCursorKnown = false;
+  let tornDown = false;
   const instances = new Map<string, Instance>();
   const liveMarks: LiveMark[] = [];
   let actionFrame: number | undefined;
@@ -177,6 +181,7 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
     host.setAttribute(OVERLAY_ATTR, OVERLAY_KIND_CURSOR);
     host.setAttribute("aria-label", "助手操作与状态");
     host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none;";
+    host.classList.toggle("idle-cursor-off", idleCursorOff);
     shadow = host.attachShadow({ mode: "closed" });
 
     const style = document.createElement("style");
@@ -267,7 +272,8 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
       .cursor:not(.holding):not(.guiding):not(.companion) .label, .cursor.guiding .label { display: none !important; }
       .cursor.rest.thinking { opacity: 1; }
       /* 主助手停靠时可见；多个协作光标闲置时仍收起，以免挡住正文。 */
-      .cursor.rest:not(.holding):not([data-primary="true"]) { visibility: hidden; }
+      .cursor.rest:not(.holding):not([data-primary="true"]),
+      :host(.idle-cursor-off) .cursor.rest:not(.holding) { visibility: hidden; }
       .cursor.holding .label { display:flex; flex-wrap:wrap; gap:6px; width:170px; max-width:calc(100vw - 48px); background:#ffffff; color:#141413; border:1px solid #e3e1d9; border-radius:8px; padding:8px 10px; box-shadow:0 2px 8px #2928210d; }
       .hold-prompt { flex-basis:100%; font-size:12px; white-space:normal; }
       .hold-action.confirm { background:#141413; color:#fff; }
@@ -914,6 +920,10 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
     inst.el.classList.toggle("flip", on && restOnRight(inst.restIndex));
   }
 
+  function isHiddenAtRest(inst: Instance): boolean {
+    return inst.resting && !inst.hold && (idleCursorOff || inst.el.dataset.primary !== "true");
+  }
+
   function insideViewport(p: { x: number; y: number }): { x: number; y: number } {
     return { x: Math.min(Math.max(p.x, 8), Math.max(8, window.innerWidth - 8)), y: Math.min(Math.max(p.y, 8), Math.max(8, window.innerHeight - 8)) };
   }
@@ -1156,7 +1166,7 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
 
     if (!inst.visible) showAtRest(inst);
 
-    if (view.state === "failed") {
+    if (view.state === "failed" && (!idleCursorOff || !inst.resting)) {
       clearTimeout(inst.parkTimer);
       setResting(inst, false);
     }
@@ -1253,6 +1263,12 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
     clearDoneAction(inst);
     const home = homeFor(inst.restIndex, inst.el.dataset.primary === "true");
     setResting(inst, true);
+    if (isHiddenAtRest(inst)) {
+      cancelFly(inst);
+      setPos(inst, home);
+
+      return;
+    }
     flyTo(inst, home);
   }
 
@@ -2102,9 +2118,18 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
       { transform: `${inst.el.style.transform || "translate(0, 0)"} translateX(12px)`, opacity: 0 },
     ], D_MICRO, E_EXIT);
     hide(inst);
+    inst.el.style.removeProperty("opacity");
   }
 
   async function returnFromPanel(inst: Instance): Promise<void> {
+    if (idleCursorOff) {
+      const home = homeFor(inst.restIndex, inst.el.dataset.primary === "true");
+      cancelFly(inst);
+      setPos(inst, home);
+      setResting(inst, true);
+
+      return;
+    }
     showAtRest(inst);
     const current = inst.el.style.transform || "translate(0, 0)";
 
@@ -2422,6 +2447,7 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
   } catch {  }
 
   function teardown(event: PageTransitionEvent): void {
+    tornDown = true;
     saveSpots();
     lifetime++;
 
@@ -2492,6 +2518,7 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
   window.addEventListener("pagehide", teardown);
   window.addEventListener("pageshow", (event) => {
     if (!event.persisted || !ns.cursor) return;
+    tornDown = false;
     if (!host?.isConnected || !instances.has(DEFAULT_ID)) appear();
     askTaskPill();
   });
@@ -2520,10 +2547,34 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
     }
   }
 
+  let idleCursorReady: Promise<void> = Promise.resolve();
+
+  function applyIdleCursorSetting(off: boolean, live: boolean): void {
+    const changed = idleCursorOff !== off;
+    idleCursorOff = off;
+    host?.classList.toggle("idle-cursor-off", off);
+
+    if (!live || !changed) return;
+
+    if (off) {
+      for (const inst of instances.values()) {
+        if (inst.resting && !inst.hold) cancelFly(inst);
+      }
+
+      return;
+    }
+
+    if (tornDown) return;
+    const primary = instances.get(DEFAULT_ID);
+
+    if (!primary || !primary.visible) ns.cursor?.park?.();
+    else if (primary.resting && !primary.hold) setPos(primary, homeFor(primary.restIndex, true));
+  }
+
   function appear(): void {
     const life = lifetime;
 
-    void takeSpots().then((spots) => {
+    void Promise.all([takeSpots(), idleCursorReady]).then(([spots]) => {
       if (life !== lifetime) return;
 
       for (const spot of spots) {
@@ -2536,7 +2587,7 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
         inst.visible = true;
       }
 
-      if (!instances.get(DEFAULT_ID)?.visible) ns.cursor?.park?.();
+      if (!idleCursorOff && !instances.get(DEFAULT_ID)?.visible) ns.cursor?.park?.();
     });
   }
 
@@ -2672,15 +2723,15 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
       },
 
       park(): void {
-        const inst = getInstance(id);
+        const existing = instances.get(id);
 
-        if (!inst.visible) {
-          showAtRest(inst);
+        if (!existing || !existing.visible) {
+          if (!idleCursorOff) showAtRest(existing ?? getInstance(id));
 
           return;
         }
 
-        schedulePark(inst);
+        schedulePark(existing);
       },
 
       replay(points: Array<{ x: number; y: number; click: boolean }>): void {
@@ -2835,7 +2886,6 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
   }
 
   ns.cursor = api(DEFAULT_ID);
-  appear();
   ns.cursorState = (id = DEFAULT_ID) => {
     const inst = instances.get(id);
 
@@ -2844,7 +2894,7 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
 
     return { action: inst.action?.id ?? null, phase: inst.action?.phase ?? null,
       label: inst.el.querySelector(".label")?.textContent ?? "", labelRect: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null,
-      targetRect: inst.action?.rect ?? null, hidden: !inst.visible, resting: inst.resting, x: inst.pos.x, y: inst.pos.y, size: CURSOR_SVG_SIZE };
+      targetRect: inst.action?.rect ?? null, hidden: !inst.visible || isHiddenAtRest(inst), resting: inst.resting, x: inst.pos.x, y: inst.pos.y, size: CURSOR_SVG_SIZE };
   };
 
   ns.cursorBodies = () => [...instances.values()].filter(inst => inst.visible && !inst.el.classList.contains("hidden") && !inst.el.classList.contains("away") && getComputedStyle(inst.el).visibility !== "hidden").length;
@@ -2852,7 +2902,7 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
   ns.cursorHidden = () => {
     const inst = instances.get(DEFAULT_ID);
 
-    return !inst || !inst.visible;
+    return !inst || !inst.visible || isHiddenAtRest(inst);
   };
 
   ns.cursorStatus = (id = DEFAULT_ID) => {
@@ -2875,7 +2925,7 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
       labelRect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
       x: inst.pos.x,
       y: inst.pos.y,
-      hidden: !inst.visible,
+      hidden: !inst.visible || isHiddenAtRest(inst),
       resting: inst.resting,
     };
   };
@@ -3007,11 +3057,34 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
   const applyEntrySetting = (off: boolean) => { entryOff = off; renderAmbient(); };
 
   try {
+    idleCursorReady = chrome.storage.local.get(IDLE_CURSOR_KEY).then(
+      stored => {
+        if (!idleCursorKnown) {
+          idleCursorKnown = true;
+          applyIdleCursorSetting(isIdleCursorOff(stored[IDLE_CURSOR_KEY]), false);
+        }
+      },
+      () => {
+        if (!idleCursorKnown) {
+          idleCursorKnown = true;
+          applyIdleCursorSetting(false, false);
+        }
+      },
+    );
     void chrome.storage.local.get(EDGE_ENTRY_KEY).then(stored => applyEntrySetting(isEdgeEntryOff(stored[EDGE_ENTRY_KEY])), () => applyEntrySetting(false));
     void chrome.storage.local.get(EDGE_Y_KEY).then(stored => tab().setOffset(edgeY(stored[EDGE_Y_KEY])), () => {});
     chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && IDLE_CURSOR_KEY in changes) {
+        idleCursorKnown = true;
+        applyIdleCursorSetting(isIdleCursorOff(changes[IDLE_CURSOR_KEY]!.newValue), true);
+      }
       if (area === "local" && EDGE_ENTRY_KEY in changes) applyEntrySetting(isEdgeEntryOff(changes[EDGE_ENTRY_KEY]!.newValue));
       if (area === "local" && EDGE_Y_KEY in changes) tab().setOffset(edgeY(changes[EDGE_Y_KEY]!.newValue));
     });
-  } catch { applyEntrySetting(false);  }
+  } catch {
+    idleCursorKnown = true;
+    applyIdleCursorSetting(false, false);
+    applyEntrySetting(false);
+  }
+  appear();
 })();
