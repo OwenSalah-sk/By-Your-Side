@@ -116,6 +116,15 @@ export function renderSettings(): void {
   </section>
     </div>
     <div class="settings-panel" data-settings-panel="tasks" hidden>
+  <section class="sx" aria-labelledby="send-shortcut-title">
+    <div class="sx-head"><h2 id="send-shortcut-title">发送快捷键</h2></div>
+    <div class="surface rows">
+      <div class="row stack">
+        <span class="row-main"><span id="send-shortcut-label" class="row-title">聊天框发送方式</span><span class="row-desc">选择后立即生效。</span></span>
+        <div id="send-shortcut-list" class="radio-rows" role="radiogroup" aria-labelledby="send-shortcut-label"></div>
+      </div>
+    </div>
+  </section>
   <section class="sx" aria-labelledby="open-threads-title">
     <div class="sx-head"><h2 id="open-threads-title">继续上次的事</h2></div>
     <div class="surface rows">
