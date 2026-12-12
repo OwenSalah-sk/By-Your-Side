@@ -18,6 +18,7 @@ import { sanitizeAnswerHtml } from '../shared/answer-html.js';
 import { clipSelection, isDirectAskTypingKey, isEditableTarget, isSelectionArrowOrShiftKey, EXPLAIN_PROMPT, TEACH_SELECTION_DRAFT, SELECTION_BAR_KEY, READING_ALOUD_KEY, isSelectionBarOff, isReadingAloudOn, READING_CARD_SIZE_KEY, readReadingCardSize, type ReadingCardSize } from '../shared/ask-selection.js';
 import { isReadingTranslation, READING_TRANSLATE_QUESTION, READING_CONTEXT_LIMIT, READING_SELECTION_LIMIT, READING_KINDS, READING_KIND_SELECTION_LIMIT, type ReadingKind, type ReadingSource } from '../../../shared/reading.js';
 import { judgeReadingKindFast } from '../../../shared/reading-fast-kind.js';
+import { DEFAULT_SEND_SHORTCUT, parseSendShortcut, SEND_SHORTCUT_KEY, shouldSendOnKeydown, type SendShortcut } from '../../../shared/send-shortcut.js';
 import { readingBusy, type ReadingRecord } from '../shared/reading-state.js';
 import { renderMarkdownHtml } from '../shared/markdown.js';
 import { ASK_STYLES } from './ask-styles.js';
@@ -1822,13 +1823,14 @@ installPhase2Bridge();
     render();
   });
   input.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    if (shouldSendOnKeydown(event, sendShortcut)) {
       event.preventDefault();
       void typed(input.value);
     }
   });
 
   let barEnabled = true;
+  let sendShortcut: SendShortcut = DEFAULT_SEND_SHORTCUT;
 
   const applyBarSetting = (off: boolean) => {
     barEnabled = !off;
@@ -1861,10 +1863,11 @@ installPhase2Bridge();
     }
   };
 
-  void chrome.storage.local.get([SELECTION_BAR_KEY, READING_ALOUD_KEY, READING_CARD_SIZE_KEY]).then(stored => {
+  void chrome.storage.local.get([SELECTION_BAR_KEY, READING_ALOUD_KEY, READING_CARD_SIZE_KEY, SEND_SHORTCUT_KEY]).then(stored => {
     applyBarSetting(isSelectionBarOff(stored[SELECTION_BAR_KEY]));
     applyAloudSetting(isReadingAloudOn(stored[READING_ALOUD_KEY]));
     applyCardSize(stored[READING_CARD_SIZE_KEY]);
+    sendShortcut = parseSendShortcut(stored[SEND_SHORTCUT_KEY]);
   }).catch(() => {
   });
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -1878,6 +1881,7 @@ installPhase2Bridge();
 
     if (area === 'local' && READING_ALOUD_KEY in changes) applyAloudSetting(isReadingAloudOn(changes[READING_ALOUD_KEY]!.newValue));
     if (area === 'local' && READING_CARD_SIZE_KEY in changes) applyCardSize(changes[READING_CARD_SIZE_KEY]!.newValue);
+    if (area === 'local' && SEND_SHORTCUT_KEY in changes) sendShortcut = parseSendShortcut(changes[SEND_SHORTCUT_KEY]?.newValue);
   });
 
   function judge(target: SelectionSnapshot): void {
