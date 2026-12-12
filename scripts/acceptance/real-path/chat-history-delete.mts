@@ -11,13 +11,21 @@ const out = join(REPO, "out/acceptance/real-path", `${new Date().toISOString().r
 await mkdir(out, { recursive: true });
 
 let nextContext = "";
+let releaseTask!: () => void;
+const blocked = new Promise<void>(resolve => { releaseTask = resolve; });
+let taskStarted = false;
 const model = await startScriptedModel([
   { match: "核对剩余消息", steps: [{ text: "上下文检查完成" }] },
   { match: "第一条测试消息", steps: [{ text: "第一条回复内容" }] },
   { match: "第二条测试消息", steps: [{ text: "第二条回复内容" }] },
+  { match: "等待任务结束", steps: [{ text: "任务已经完成" }] },
   { match: "第二会话消息", steps: [{ text: "第二会话回复内容" }] },
-], undefined, payload => {
+], undefined, async payload => {
   const messages = JSON.stringify(payload.messages);
+  if (messages?.includes("等待任务结束") && payload.tools?.length) {
+    taskStarted = true;
+    await blocked;
+  }
   if (messages?.includes("核对剩余消息") && payload.tools?.length) {
     nextContext = messages;
   }
@@ -136,6 +144,7 @@ try {
 
   await clickMessageDelete(panel, "#messages .msg.user", 0);
   await until(async () => await rp.evaluate(panel, 'document.querySelector(".confirm-dialog")?.open') || undefined, 5000, "删除前确认");
+  await rp.screenshot(panel, join(out, "single-confirm.png"));
   await rp.click(panel, ".confirm-dialog .btn:not(.btn-danger)");
   assert.equal((await panelState(panel)).users.length, 2, "取消删除时保留原消息");
   await hoverElement(panel, "#messages .msg.user", 0);
@@ -210,6 +219,10 @@ try {
   await until(async () => String(await rp.evaluate(panel, 'chrome.storage.local.get("selectedConversationId").then(v => v.selectedConversationId ?? "default")')) !== beforeNewId || undefined, 10000, "创建第二个会话");
   await sendTurn(panel, "第二会话消息", "第二会话回复内容");
 
+  await rp.focusForTyping(panel, "#input");
+  await rp.typeText(panel, "等待任务结束");
+  await rp.pressEnter(panel);
+  await until(async () => taskStarted || undefined, 15000, "启动任务后再尝试清空");
   const settingsTarget = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#data` });
   const settings = await rp.attach(settingsTarget.targetId);
   await until(async () => await rp.evaluate(settings, `document.querySelector('#chat-history-clear')?.checkVisibility()`) || undefined, 15000, "设置页清空聊天记录按钮可见");
@@ -228,6 +241,16 @@ try {
 
   await rp.click(settings, "#chat-history-clear");
   await until(async () => await rp.evaluate(settings, `document.querySelector('.confirm-dialog')?.open === true`) || undefined, 5000, "再次打开确认弹窗");
+  await rp.click(settings, ".confirm-dialog .btn-danger");
+  await until(async () => await rp.evaluate(settings, `document.querySelector('#chat-history-status')?.textContent.includes('先停止任务')`) || undefined, 5000, "运行中拒绝清空");
+  assert.ok((await panelState(panel)).text.includes("第二会话消息"), "有任务进行时保留记录");
+  releaseTask();
+  await until(async () => {
+    const state = await panelState(panel);
+    return !state.busy && state.text.includes("任务已经完成") || undefined;
+  }, 15000, "任务结束后允许清空");
+  await rp.click(settings, "#chat-history-clear");
+  await until(async () => await rp.evaluate(settings, `document.querySelector('.confirm-dialog')?.open`) || undefined, 5000, "空闲后重新确认");
   await rp.click(settings, ".confirm-dialog .btn-danger");
   await until(async () => await rp.evaluate(settings, `(document.querySelector('#chat-history-status')?.textContent ?? '').includes('已清空')`) || undefined, 15000, "设置页提示已清空");
 
@@ -256,9 +279,14 @@ try {
   assert.equal(afterRestart.assistants.length, 0, "重启后助手回复不能复活");
   assert.ok(!afterRestart.text.includes("第二条测试消息") && !afterRestart.text.includes("第二会话消息"), "重启后旧消息不能复活");
   evidence.afterRestart = afterRestart;
+  nextContext = "";
+  await sendTurn(panel, "核对剩余消息（清空后）", "上下文检查完成");
+  assert.ok(nextContext && !/第一条测试消息|第二条测试消息|第一条回复内容|第二条回复内容|第二会话消息|等待任务结束/.test(nextContext), "清空后首条请求不能带旧会话");
+  evidence.contextChecked = true;
 } catch (error) {
   failure = error instanceof Error ? `${error.message}\n${error.stack}` : String(error);
 } finally {
+  releaseTask();
   await writeFile(join(out, "summary.json"), JSON.stringify({ ok: !failure, failure, evidence }, null, 2));
   await rp.close();
   await model.close();
