@@ -10,11 +10,18 @@ requireHeadless();
 const out = join(REPO, "out/acceptance/real-path", `${new Date().toISOString().replace(/[:.]/g, "-")}-chat-history-delete`);
 await mkdir(out, { recursive: true });
 
+let nextContext = "";
 const model = await startScriptedModel([
+  { match: "核对剩余消息", steps: [{ text: "上下文检查完成" }] },
   { match: "第一条测试消息", steps: [{ text: "第一条回复内容" }] },
   { match: "第二条测试消息", steps: [{ text: "第二条回复内容" }] },
   { match: "第二会话消息", steps: [{ text: "第二会话回复内容" }] },
-]);
+], undefined, payload => {
+  const messages = JSON.stringify(payload.messages);
+  if (messages?.includes("核对剩余消息") && payload.tools?.length) {
+    nextContext = messages;
+  }
+});
 
 const rp = await launchRealPath();
 let panel = "";
@@ -128,6 +135,12 @@ try {
   await rp.screenshot(panel, join(out, "01-hover-user-delete.png"));
 
   await clickMessageDelete(panel, "#messages .msg.user", 0);
+  await until(async () => await rp.evaluate(panel, 'document.querySelector(".confirm-dialog")?.open') || undefined, 5000, "删除前确认");
+  await rp.click(panel, ".confirm-dialog .btn:not(.btn-danger)");
+  assert.equal((await panelState(panel)).users.length, 2, "取消删除时保留原消息");
+  await hoverElement(panel, "#messages .msg.user", 0);
+  await clickMessageDelete(panel, "#messages .msg.user", 0);
+  await rp.click(panel, ".confirm-dialog .btn-danger");
   await until(async () => {
     const s1 = await panelState(panel);
     const s2 = await panelState(secondPanel);
@@ -144,6 +157,7 @@ try {
   await rp.screenshot(panel, join(out, "02-hover-assistant-delete.png"));
 
   await clickMessageDelete(panel, "#messages .msg.assistant", 0);
+  await rp.click(panel, ".confirm-dialog .btn-danger");
   await until(async () => {
     const s1 = await panelState(panel);
     const s2 = await panelState(secondPanel);
@@ -179,6 +193,18 @@ try {
   await rp.screenshot(reopenedPanel, join(out, "03-hover-dark-reduced.png"));
   await rp.cdp.send("Target.closeTarget", { targetId: reopen.targetId }).catch(() => {});
 
+  await sendTurn(panel, "核对剩余消息", "上下文检查完成");
+  assert.ok(nextContext.includes("第二条测试消息") && nextContext.includes("第二条回复内容"), "未删除的消息仍应提供给模型");
+  assert.ok(!nextContext.includes("第一条测试消息"), "已删除的用户消息不得再发送给模型");
+  assert.ok(!nextContext.includes("第一条回复内容"), "已删除的回答不得再发送给模型");
+
+  await rp.restart();
+  panel = await openMainPanel();
+  nextContext = "";
+  await sendTurn(panel, "核对剩余消息（重启后）", "上下文检查完成");
+  assert.ok(nextContext.includes("第二条测试消息") && nextContext.includes("第二条回复内容"), "重启后保留其他消息");
+  assert.ok(!nextContext.includes("第一条测试消息") && !nextContext.includes("第一条回复内容"), "重启后也不把已删除的消息发给模型");
+
   const beforeNewId = String(await rp.evaluate(panel, 'chrome.storage.local.get("selectedConversationId").then(v => v.selectedConversationId ?? "default")'));
   await rp.click(panel, "#conversation-new");
   await until(async () => String(await rp.evaluate(panel, 'chrome.storage.local.get("selectedConversationId").then(v => v.selectedConversationId ?? "default")')) !== beforeNewId || undefined, 10000, "创建第二个会话");
@@ -191,6 +217,7 @@ try {
   await rp.click(settings, "#chat-history-clear");
   await until(async () => await rp.evaluate(settings, `document.querySelector('.confirm-dialog')?.open === true`) || undefined, 5000, "清空前弹窗确认");
   const confirmCopy = await rp.evaluate(settings, `document.querySelector('.confirm-dialog')?.innerText ?? ''`) as string;
+  for (const text of ["草稿", "文件", "记忆", "工具", "模型连接"]) assert.ok(confirmCopy.includes(text), `确认前交代清空对${text}的影响`);
   assert.ok(confirmCopy.includes("无法恢复") || confirmCopy.includes("不可恢复"), "确认弹窗应提示无法恢复");
   await rp.screenshot(settings, join(out, "04-settings-clear-confirm.png"));
 
