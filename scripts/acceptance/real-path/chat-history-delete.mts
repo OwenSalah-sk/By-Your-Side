@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { REPO, launchRealPath, requireHeadless, sleep, until, type JsonRecord } from "./harness.mts";
+import { configureViaSettings } from "./inproc-config.mts";
+import { startScriptedModel } from "./scripted-model.mts";
+
+requireHeadless();
+
+const out = join(REPO, "out/acceptance/real-path", `${new Date().toISOString().replace(/[:.]/g, "-")}-chat-history-delete`);
+await mkdir(out, { recursive: true });
+
+const model = await startScriptedModel([
+  { match: "第一条测试消息", steps: [{ text: "第一条回复内容" }] },
+  { match: "第二条测试消息", steps: [{ text: "第二条回复内容" }] },
+  { match: "第二会话消息", steps: [{ text: "第二会话回复内容" }] },
+]);
+
+const rp = await launchRealPath();
+let panel = "";
+let secondPanel = "";
+let secondPanelTargetId = "";
+let failure: string | null = null;
+const evidence: JsonRecord = {};
+
+const panelState = (session: string) => rp.evaluate(session, `({
+  ready: document.querySelector('#send-btn')?.disabled === false && document.querySelector('#conversation-new')?.disabled === false,
+  busy: document.querySelector('#send-btn')?.classList.contains('stopping'),
+  empty: document.querySelector('#app')?.classList.contains('conversation-empty'),
+  text: document.querySelector('#messages')?.innerText ?? '',
+  users: [...document.querySelectorAll('#messages .msg.user')].map(el => ({
+    text: (el.querySelector('.user-msg-text')?.textContent ?? el.textContent ?? '').trim(),
+    seqs: el.dataset.historySeqs ?? '',
+    hasDelete: !!el.querySelector('.msg-delete-btn'),
+    deleteOpacity: el.querySelector('.msg-hover-actions') ? Number(getComputedStyle(el.querySelector('.msg-hover-actions')).opacity) : null,
+  })),
+  assistants: [...document.querySelectorAll('#messages .msg.assistant')].map(el => ({
+    text: el.innerText.trim(),
+    seqs: el.dataset.historySeqs ?? '',
+    hasDelete: !!el.querySelector('.msg-delete-btn'),
+    deleteOpacity: el.querySelector('.msg-delete-btn') ? Number(getComputedStyle(el.querySelector('.msg-delete-btn')).opacity) : null,
+  })),
+  conversations: [...document.querySelectorAll('#conversation-menu [data-conversation-id]')].map(el => ({
+    id: el.dataset.conversationId,
+    checked: el.getAttribute('aria-checked'),
+  })),
+})`);
+
+async function openMainPanel(): Promise<string> {
+  const id = await rp.openSidePanel();
+  const session = await rp.attach(id);
+  await until(async () => ((await panelState(session))?.ready) || undefined, 20000, "侧栏就绪");
+  return session;
+}
+
+async function sendTurn(session: string, prompt: string, replyMarker: string): Promise<void> {
+  await rp.focusForTyping(session, "#input");
+  await rp.typeText(session, prompt);
+  await rp.pressEnter(session);
+  await until(async () => {
+    const s = await panelState(session);
+    return !s.busy && s.text.includes(replyMarker) ? s : undefined;
+  }, 30000, replyMarker);
+  await sleep(300);
+}
+
+async function hoverElement(session: string, selector: string, index = 0): Promise<{ x: number; y: number }> {
+  const point = await rp.evaluate(session, `(() => {
+    const els = document.querySelectorAll(${JSON.stringify(selector)});
+    const el = els[${index}];
+    if (!el) throw new Error('missing element ' + ${JSON.stringify(selector)} + '[' + ${index} + ']');
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`) as { x: number; y: number };
+  await rp.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y }, session);
+  await sleep(250);
+  return point;
+}
+
+async function clickMessageDelete(session: string, selector: string, index = 0): Promise<void> {
+  const point = await rp.evaluate(session, `(() => {
+    const els = document.querySelectorAll(${JSON.stringify(selector)});
+    const el = els[${index}];
+    const btn = el?.querySelector('.msg-delete-btn');
+    if (!btn) throw new Error('missing delete btn on ' + ${JSON.stringify(selector)} + '[' + ${index} + ']');
+    const r = btn.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`) as { x: number; y: number };
+  await rp.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y }, session);
+  await rp.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 }, session);
+  await rp.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 }, session);
+}
+
+try {
+  panel = await openMainPanel();
+  await configureViaSettings(
+    rp,
+    panel,
+    { providerId: "custom", modelId: "demo-model", credential: { type: "api_key", key: "test-key" } },
+    { asCustom: true, baseUrl: model.baseUrl },
+  );
+
+  await sendTurn(panel, "第一条测试消息", "第一条回复内容");
+  await sendTurn(panel, "第二条测试消息", "第二条回复内容");
+
+  const second = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/sidepanel.html`, newWindow: true, background: true });
+  secondPanelTargetId = second.targetId;
+  secondPanel = await rp.attach(secondPanelTargetId);
+  await until(async () => {
+    const s = await panelState(secondPanel);
+    return s.ready && s.text.includes("第二条回复内容") ? s : undefined;
+  }, 20000, "第二个侧栏同步消息");
+
+  await rp.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 }, panel);
+  await sleep(200);
+  const atRest = await panelState(panel);
+  assert.equal(atRest.users.length, 2, "初始应有 2 条用户消息");
+  assert.equal(atRest.assistants.length, 2, "初始应有 2 条助手回复");
+  assert.equal(atRest.users[0].hasDelete, true, "用户消息应挂载删除按钮");
+  assert.equal(atRest.users[0].deleteOpacity, 0, "未悬停时用户消息删除按钮应隐藏");
+  assert.equal(atRest.assistants[1].hasDelete, true, "助手消息应挂载删除按钮");
+  assert.equal(atRest.assistants[1].deleteOpacity, 0, "未悬停时助手消息删除按钮应隐藏");
+
+  await hoverElement(panel, "#messages .msg.user", 0);
+  const hoveredUser = await panelState(panel);
+  assert.ok((hoveredUser.users[0].deleteOpacity ?? 0) > 0.9, "悬停用户消息时删除按钮应可见");
+  await rp.screenshot(panel, join(out, "01-hover-user-delete.png"));
+
+  await clickMessageDelete(panel, "#messages .msg.user", 0);
+  await until(async () => {
+    const s1 = await panelState(panel);
+    const s2 = await panelState(secondPanel);
+    return s1.users.length === 1 && s2.users.length === 1 ? { s1, s2 } : undefined;
+  }, 10000, "删除第一条用户消息并同步两个窗口");
+
+  const afterUserDelete = await panelState(panel);
+  assert.equal(afterUserDelete.users[0].text, "第二条测试消息", "只删掉第一条用户消息");
+  assert.equal(afterUserDelete.assistants.length, 2, "删用户消息不能误删助手回复");
+
+  await hoverElement(panel, "#messages .msg.assistant", 0);
+  const hoveredAssistant = await panelState(panel);
+  assert.ok((hoveredAssistant.assistants[0].deleteOpacity ?? 0) > 0.9, "悬停助手消息时删除按钮应可见");
+  await rp.screenshot(panel, join(out, "02-hover-assistant-delete.png"));
+
+  await clickMessageDelete(panel, "#messages .msg.assistant", 0);
+  await until(async () => {
+    const s1 = await panelState(panel);
+    const s2 = await panelState(secondPanel);
+    return s1.assistants.length === 1 && s2.assistants.length === 1 ? { s1, s2 } : undefined;
+  }, 10000, "删除第一条助手回复并同步两个窗口");
+
+  const afterAssistantDelete = await panelState(panel);
+  assert.ok(afterAssistantDelete.assistants[0].text.includes("第二条回复内容"), "只删掉第一条助手回复");
+
+  await rp.cdp.send("Target.closeTarget", { targetId: secondPanelTargetId }).catch(() => {});
+  secondPanelTargetId = "";
+  const reopen = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/sidepanel.html` });
+  const reopenedPanel = await rp.attach(reopen.targetId);
+  await until(async () => {
+    const s = await panelState(reopenedPanel);
+    return s.ready && s.text.includes("第二条回复内容") ? s : undefined;
+  }, 15000, "重开侧栏重放历史");
+  const replayed = await panelState(reopenedPanel);
+  assert.equal(replayed.users.length, 1, "重开侧栏后已删用户消息不能复活");
+  assert.equal(replayed.assistants.length, 1, "重开侧栏后已删助手回复不能复活");
+  assert.ok(!replayed.text.includes("第一条测试消息"), "第一条用户消息保持删除");
+  assert.ok(!replayed.text.includes("第一条回复内容"), "第一条助手回复保持删除");
+
+  await rp.cdp.send("Emulation.setEmulatedMedia", {
+    features: [
+      { name: "prefers-color-scheme", value: "dark" },
+      { name: "prefers-reduced-motion", value: "reduce" },
+    ],
+  }, reopenedPanel);
+  await hoverElement(reopenedPanel, "#messages .msg.user", 0);
+  const darkHovered = await panelState(reopenedPanel);
+  assert.ok((darkHovered.users[0].deleteOpacity ?? 0) > 0.9, "深色与减少动态模式下悬停删除按钮可见");
+  await rp.screenshot(reopenedPanel, join(out, "03-hover-dark-reduced.png"));
+  await rp.cdp.send("Target.closeTarget", { targetId: reopen.targetId }).catch(() => {});
+
+  const beforeNewId = String(await rp.evaluate(panel, 'chrome.storage.local.get("selectedConversationId").then(v => v.selectedConversationId ?? "default")'));
+  await rp.click(panel, "#conversation-new");
+  await until(async () => String(await rp.evaluate(panel, 'chrome.storage.local.get("selectedConversationId").then(v => v.selectedConversationId ?? "default")')) !== beforeNewId || undefined, 10000, "创建第二个会话");
+  await sendTurn(panel, "第二会话消息", "第二会话回复内容");
+
+  const settingsTarget = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#data` });
+  const settings = await rp.attach(settingsTarget.targetId);
+  await until(async () => await rp.evaluate(settings, `document.querySelector('#chat-history-clear')?.checkVisibility()`) || undefined, 15000, "设置页清空聊天记录按钮可见");
+
+  await rp.click(settings, "#chat-history-clear");
+  await until(async () => await rp.evaluate(settings, `document.querySelector('.confirm-dialog')?.open === true`) || undefined, 5000, "清空前弹窗确认");
+  const confirmCopy = await rp.evaluate(settings, `document.querySelector('.confirm-dialog')?.innerText ?? ''`) as string;
+  assert.ok(confirmCopy.includes("无法恢复") || confirmCopy.includes("不可恢复"), "确认弹窗应提示无法恢复");
+  await rp.screenshot(settings, join(out, "04-settings-clear-confirm.png"));
+
+  await rp.click(settings, ".confirm-dialog .btn:not(.btn-danger)");
+  await until(async () => await rp.evaluate(settings, `!document.querySelector('.confirm-dialog')`) || undefined, 5000, "取消后关闭弹窗");
+  const afterCancel = await panelState(panel);
+  assert.ok(afterCancel.text.includes("第二会话回复内容"), "点击取消不能清空聊天记录");
+
+  await rp.click(settings, "#chat-history-clear");
+  await until(async () => await rp.evaluate(settings, `document.querySelector('.confirm-dialog')?.open === true`) || undefined, 5000, "再次打开确认弹窗");
+  await rp.click(settings, ".confirm-dialog .btn-danger");
+  await until(async () => await rp.evaluate(settings, `(document.querySelector('#chat-history-status')?.textContent ?? '').includes('已清空')`) || undefined, 15000, "设置页提示已清空");
+
+  await until(async () => {
+    const s = await panelState(panel);
+    return s.empty && s.users.length === 0 && s.assistants.length === 0 ? s : undefined;
+  }, 15000, "侧栏立即清空");
+  await rp.screenshot(panel, join(out, "05-after-clear.png"));
+
+  const storageAfterClear = await rp.evaluate(panel, `chrome.storage.local.get(null).then(all => ({
+    historyKeys: Object.keys(all).filter(k => k.startsWith('history:')),
+    hasModelConfig: !!all.inproc_model_config,
+  }))`) as { historyKeys: string[]; hasModelConfig: boolean };
+  assert.equal(storageAfterClear.historyKeys.length, 0, "chrome.storage.local 中所有 history:* 均应清空");
+  assert.equal(storageAfterClear.hasModelConfig, true, "清空聊天记录不能影响模型配置");
+  evidence.storageAfterClear = storageAfterClear;
+
+  await rp.cdp.send("Target.closeTarget", { targetId: settingsTarget.targetId }).catch(() => {});
+
+  await rp.restart();
+  panel = await openMainPanel();
+  await sleep(1000);
+  const afterRestart = await panelState(panel);
+  assert.equal(afterRestart.empty, true, "重启浏览器后聊天记录保持为空");
+  assert.equal(afterRestart.users.length, 0, "重启后用户消息不能复活");
+  assert.equal(afterRestart.assistants.length, 0, "重启后助手回复不能复活");
+  assert.ok(!afterRestart.text.includes("第二条测试消息") && !afterRestart.text.includes("第二会话消息"), "重启后旧消息不能复活");
+  evidence.afterRestart = afterRestart;
+} catch (error) {
+  failure = error instanceof Error ? `${error.message}\n${error.stack}` : String(error);
+} finally {
+  await writeFile(join(out, "summary.json"), JSON.stringify({ ok: !failure, failure, evidence }, null, 2));
+  await rp.close();
+  await model.close();
+}
+
+if (failure) {
+  console.error(failure);
+  process.exit(1);
+}
+console.log(`chat-history-delete passed. Evidence: ${out}`);
