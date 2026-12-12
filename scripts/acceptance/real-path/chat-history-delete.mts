@@ -15,6 +15,7 @@ let releaseTask!: () => void;
 const blocked = new Promise<void>(resolve => { releaseTask = resolve; });
 let taskStarted = false;
 const model = await startScriptedModel([
+  { match: "核对剩余消息（重启后）", steps: [{ text: "已核对重启后的记录" }] },
   { match: "核对剩余消息", steps: [{ text: "上下文检查完成" }] },
   { match: "第一条测试消息", steps: [{ text: "第一条回复内容" }] },
   { match: "第二条测试消息", steps: [{ text: "第二条回复内容" }] },
@@ -117,6 +118,13 @@ try {
   );
 
   await sendTurn(panel, "第一条测试消息", "第一条回复内容");
+  const file = join(out, "keep.txt");
+  await writeFile(file, "存档编号 BYS-78214");
+  await rp.cdp.send("DOM.enable", {}, panel);
+  const { root } = await rp.cdp.send("DOM.getDocument", { depth: 0 }, panel);
+  const fileInput = await rp.cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#file-input" }, panel);
+  await rp.cdp.send("DOM.setFileInputFiles", { nodeId: fileInput.nodeId, files: [file] }, panel);
+  await until(async () => await rp.evaluate(panel, '!!document.querySelector("#attachments-strip .tile-file.complete")') || undefined, 10_000, "解析保留消息的附件");
   await sendTurn(panel, "第二条测试消息", "第二条回复内容");
 
   const second = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/sidepanel.html`, newWindow: true, background: true });
@@ -204,14 +212,16 @@ try {
 
   await sendTurn(panel, "核对剩余消息", "上下文检查完成");
   assert.ok(nextContext.includes("第二条测试消息") && nextContext.includes("第二条回复内容"), "未删除的消息仍应提供给模型");
+  assert.ok(nextContext.includes("BYS-78214"), "删除其他消息后，模型仍能读到保留的文件内容");
   assert.ok(!nextContext.includes("第一条测试消息"), "已删除的用户消息不得再发送给模型");
   assert.ok(!nextContext.includes("第一条回复内容"), "已删除的回答不得再发送给模型");
 
   await rp.restart();
   panel = await openMainPanel();
   nextContext = "";
-  await sendTurn(panel, "核对剩余消息（重启后）", "上下文检查完成");
+  await sendTurn(panel, "核对剩余消息（重启后）", "已核对重启后的记录");
   assert.ok(nextContext.includes("第二条测试消息") && nextContext.includes("第二条回复内容"), "重启后保留其他消息");
+  assert.ok(nextContext.includes("BYS-78214"), "重启后仍能读到保留的附件");
   assert.ok(!nextContext.includes("第一条测试消息") && !nextContext.includes("第一条回复内容"), "重启后也不把已删除的消息发给模型");
 
   const beforeNewId = String(await rp.evaluate(panel, 'chrome.storage.local.get("selectedConversationId").then(v => v.selectedConversationId ?? "default")'));
@@ -232,6 +242,7 @@ try {
   const confirmCopy = await rp.evaluate(settings, `document.querySelector('.confirm-dialog')?.innerText ?? ''`) as string;
   for (const text of ["草稿", "文件", "记忆", "工具", "模型连接"]) assert.ok(confirmCopy.includes(text), `确认前交代清空对${text}的影响`);
   assert.ok(confirmCopy.includes("无法恢复") || confirmCopy.includes("不可恢复"), "确认弹窗应提示无法恢复");
+  await rp.evaluate(settings, 'Promise.allSettled(document.querySelector(".confirm-dialog").getAnimations().map(a => a.finished)).then(() => true)');
   await rp.screenshot(settings, join(out, "04-settings-clear-confirm.png"));
 
   await rp.click(settings, ".confirm-dialog .btn:not(.btn-danger)");
@@ -249,6 +260,9 @@ try {
     const state = await panelState(panel);
     return !state.busy && state.text.includes("任务已经完成") || undefined;
   }, 15000, "任务结束后允许清空");
+  await rp.evaluate(panel, `chrome.storage.session.set({ pendingAsk: { conversationId: 'default', tabId: 1, url: 'https://example.invalid/', title: '引用', text: '未发送的引用', draft: '尚未发送的提问' } })`);
+  await rp.focusForTyping(panel, "#input");
+  await rp.typeText(panel, "尚未发送的草稿");
   await rp.click(settings, "#chat-history-clear");
   await until(async () => await rp.evaluate(settings, `document.querySelector('.confirm-dialog')?.open`) || undefined, 5000, "空闲后重新确认");
   await rp.click(settings, ".confirm-dialog .btn-danger");
@@ -266,6 +280,8 @@ try {
   }))`) as { historyKeys: string[]; hasModelConfig: boolean };
   assert.equal(storageAfterClear.historyKeys.length, 0, "chrome.storage.local 中所有 history:* 均应清空");
   assert.equal(storageAfterClear.hasModelConfig, true, "清空聊天记录不能影响模型配置");
+  assert.equal(await rp.evaluate(panel, 'chrome.storage.session.get("pendingAsk").then(s => !!s.pendingAsk)'), false, "清空后不得重放未发送的引用");
+  assert.equal(await rp.evaluate(panel, 'chrome.storage.local.get(null).then(s => Object.keys(s).some(k => k.startsWith("sideagent_conversation_draft") && JSON.stringify(s[k]).includes("尚未发送")))'), false, "清空后不得写回旧草稿");
   evidence.storageAfterClear = storageAfterClear;
 
   await rp.cdp.send("Target.closeTarget", { targetId: settingsTarget.targetId }).catch(() => {});
