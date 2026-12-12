@@ -24,6 +24,7 @@ import { PTT_LAB_KEY, VOICE_CHAT_LAB_KEY, isLabOn } from "../shared/voice-labs.j
 import { plainError } from "../../../shared/user-facing.js";
 import { CONTINUATION_KEY } from '../../../shared/task-continuation.js';
 import { EDGE_ENTRY_KEY, isEdgeEntryOff } from "../shared/edge-entry.js";
+import { IDLE_CURSOR_KEY, isIdleCursorOff } from "../shared/idle-cursor.js";
 import { CUSTOM_TRANSLATION_STYLE_MAX_CHARS, parseTranslationStyle, TRANSLATION_STYLE_KEY, TRANSLATION_STYLES, type TranslationStyle } from "../../../shared/translation-style.js";
 import { isSubscriptionKey, PTT_SPEAK_RESULT, PTT_SPEECH_KEY } from "../shared/ptt.js";
 import { OPEN_THREADS_KEY } from "../sidepanel/open-threads.js";
@@ -1510,6 +1511,7 @@ async function reloadSettings(): Promise<void> {
   personaDraft.sync(parseVoicePersona(stored[VOICE_PERSONA_STORAGE_KEY]), personaCommit);
   translationDraft.sync(parseTranslationStyle(stored[TRANSLATION_STYLE_KEY]), translationCommit);
   $<HTMLInputElement>("edge-entry").checked = !isEdgeEntryOff(stored[EDGE_ENTRY_KEY]);
+  $<HTMLInputElement>("idle-cursor").checked = !isIdleCursorOff(stored[IDLE_CURSOR_KEY]);
   selectionBar.checked = !isSelectionBarOff(stored[SELECTION_BAR_KEY]);
   $<HTMLInputElement>("reading-aloud").checked = isReadingAloudOn(stored[READING_ALOUD_KEY]);
   nudgeToggle.checked = isNudgeOn(stored[NUDGE_KEY]);
@@ -1917,6 +1919,7 @@ void chrome.commands.getAll().then((commands) => {
 bindToggle(nudgeToggle, NUDGE_KEY);
 bindToggle($<HTMLInputElement>("browse-habits"), BROWSE_ON_KEY, renderBrowseState);
 bindToggle($<HTMLInputElement>("edge-entry"), EDGE_ENTRY_KEY);
+bindToggle($<HTMLInputElement>("idle-cursor"), IDLE_CURSOR_KEY);
 
 $<HTMLInputElement>("connector").addEventListener("change", event => {
   const input = event.currentTarget as HTMLInputElement;
@@ -2005,7 +2008,7 @@ bindToggle(speakToggle, PTT_SPEAK_RESULT, renderSpeechState);
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && ANTIGRAVITY_CATALOG_KEY in changes) { void reload(); return; }
-  if (area === "local" && Object.keys(changes).some((k) => k === CODEX_CATALOG_KEY || k === CUSTOM_CATALOG_KEY || k === INPROC_CONFIG_KEY || k === INPROC_FAST_CONFIG_KEY || k === INPROC_BACKUP_CONFIG_KEY || k === INPROC_VOICE_KEY || k === INPROC_VOICE_MODEL_KEY || k === PTT_SPEECH_KEY || k === PTT_SPEAK_RESULT || k === STEP_VOICE_STORAGE_KEY || k === VOICE_PERSONA_STORAGE_KEY || k === VOICE_CHAT_LAB_KEY || k === PTT_LAB_KEY || k === SELECTION_BAR_KEY || k === READING_ALOUD_KEY || k === NUDGE_KEY || k === OPEN_THREADS_KEY || k === ATTENTION_CUES_KEY || k === SEND_SHORTCUT_KEY || k === ORB_STYLE_STORAGE_KEY || k === BROWSE_ON_KEY || k === MINI_APPS_KEY || k === TRANSLATION_STYLE_KEY || k === EDGE_ENTRY_KEY || k.startsWith(CONNECTION_PREFIX) || k.startsWith(INPROC_CREDENTIAL_PREFIX))) void reload();
+  if (area === "local" && Object.keys(changes).some((k) => k === CODEX_CATALOG_KEY || k === CUSTOM_CATALOG_KEY || k === INPROC_CONFIG_KEY || k === INPROC_FAST_CONFIG_KEY || k === INPROC_BACKUP_CONFIG_KEY || k === INPROC_VOICE_KEY || k === INPROC_VOICE_MODEL_KEY || k === PTT_SPEECH_KEY || k === PTT_SPEAK_RESULT || k === STEP_VOICE_STORAGE_KEY || k === VOICE_PERSONA_STORAGE_KEY || k === VOICE_CHAT_LAB_KEY || k === PTT_LAB_KEY || k === SELECTION_BAR_KEY || k === READING_ALOUD_KEY || k === NUDGE_KEY || k === OPEN_THREADS_KEY || k === ATTENTION_CUES_KEY || k === SEND_SHORTCUT_KEY || k === ORB_STYLE_STORAGE_KEY || k === BROWSE_ON_KEY || k === MINI_APPS_KEY || k === TRANSLATION_STYLE_KEY || k === EDGE_ENTRY_KEY || k === IDLE_CURSOR_KEY || k.startsWith(CONNECTION_PREFIX) || k.startsWith(INPROC_CREDENTIAL_PREFIX))) void reload();
 });
 
 const autoConnect = new URLSearchParams(location.search).get("connect");
