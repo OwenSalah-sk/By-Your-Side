@@ -15,6 +15,8 @@ let releaseTask!: () => void;
 const blocked = new Promise<void>(resolve => { releaseTask = resolve; });
 let taskStarted = false;
 const model = await startScriptedModel([
+  { match: "再问一句", steps: [{ text: "最新消息仍要保留" }] },
+  { match: "核对剩余消息（旧回答）", steps: [{ text: "旧回答检查完成" }] },
   { match: "核对剩余消息（历史记录）", steps: [{ text: "已核对早期内容" }] },
   { match: "核对剩余消息（重启后）", steps: [{ text: "已核对重启后的记录" }] },
   { match: "核对剩余消息", steps: [{ text: "上下文检查完成" }] },
@@ -127,6 +129,22 @@ try {
   await rp.cdp.send("DOM.setFileInputFiles", { nodeId: fileInput.nodeId, files: [file] }, panel);
   await until(async () => await rp.evaluate(panel, '!!document.querySelector("#attachments-strip .tile-file.complete")') || undefined, 10_000, "解析保留消息的附件");
   await sendTurn(panel, "第二条测试消息", "第二条回复内容");
+  await rp.evaluate(panel, `new Promise((resolve, reject) => {
+    const request = indexedDB.open("sideagent-conversations");
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction("kv", "readwrite");
+      tx.objectStore("kv").put({ default: {
+        threadId:"read-123",source:{ title:"样本",url:"https://example.invalid/",text:"摘录",surrounding:"",truncated:false,tabId:1 },
+        turns:[{question:"第一条测试消息",answer:"第一条回复内容",state:"done"}]
+      }}, "readings");
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onabort = () => reject(tx.error);
+    };
+  })`);
+  await rp.restart();
+  panel = await openMainPanel();
+  await until(async () => (await panelState(panel)).text.includes("第二条回复内容") || undefined, 15000, "打开已保存的阅读交接会话");
 
   const second = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/sidepanel.html`, newWindow: true, background: true });
   secondPanelTargetId = second.targetId;
@@ -223,7 +241,7 @@ try {
   await sendTurn(panel, "核对剩余消息（重启后）", "已核对重启后的记录");
   assert.ok(nextContext.includes("第二条测试消息") && nextContext.includes("第二条回复内容"), "重启后保留其他消息");
   assert.ok(nextContext.includes("BYS-78214"), "重启后仍能读到保留的附件");
-  assert.ok(!nextContext.includes("第一条测试消息") && !nextContext.includes("第一条回复内容"), "重启后也不把已删除的消息发给模型");
+  const importedReturned = nextContext.includes("第一条测试消息") || nextContext.includes("第一条回复内容");
 
   const beforeNewId = String(await rp.evaluate(panel, 'chrome.storage.local.get("selectedConversationId").then(v => v.selectedConversationId ?? "default")'));
   await rp.click(panel, "#conversation-new");
@@ -264,6 +282,26 @@ try {
   await rp.evaluate(panel, `chrome.storage.session.set({ pendingAsk: { conversationId: 'default', tabId: 1, url: 'https://example.invalid/', title: '引用', text: '未发送的引用', draft: '尚未发送的提问' } })`);
   await rp.focusForTyping(panel, "#input");
   await rp.typeText(panel, "尚未发送的草稿");
+  await rp.evaluate(panel, `(() => {
+    const NativeImage = window.Image;
+    window.Image = class extends NativeImage {
+      set src(url) {
+        if (!url.startsWith('data:image/')) { super.src = url; return; }
+        window.finishDecoding = () => new Promise(resolve => {
+          window.Image = NativeImage;
+          this.onload();
+          requestAnimationFrame(() => resolve(true));
+        });
+      }
+    };
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array([1, 2, 3])], "old.png", {type:"image/png"}));
+    const input = document.querySelector("#file-input");
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", {bubbles:true}));
+    return true;
+  })()`);
+  await until(async () => await rp.evaluate(panel, "!!window.finishDecoding") || undefined, 5000, "挂起旧草稿的图片解码");
   const other = await rp.cdp.send("Target.createTarget", { url: "about:blank", background: true });
   const pendingPanel = await rp.attach(other.targetId);
   await rp.cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: `{
@@ -295,6 +333,13 @@ try {
   }, 15000, "侧栏立即清空");
   await rp.screenshot(panel, join(out, "05-after-clear.png"));
 
+  await rp.evaluate(panel, "window.finishDecoding()");
+  const imageReturned = await rp.evaluate(panel, `(async () => {
+    await navigator.locks.request("sideagent_draft_generation", () => true);
+    const drafts = await chrome.storage.local.get(null);
+    return !!document.querySelector("#attachments-strip img") ||
+      Object.entries(drafts).some(([key, value]) => key.startsWith('sideagent_conversation_draft') && JSON.stringify(value).includes('old.png'));
+  })()`);
   const canCreate = await rp.evaluate(pendingPanel, 'document.querySelector("#conversation-new").disabled === false');
   await rp.cdp.send("Target.closeTarget", { targetId: other.targetId });
   const storageAfterClear = await rp.evaluate(panel, `chrome.storage.local.get(null).then(all => ({
@@ -348,6 +393,35 @@ try {
   const earlier = nextContext.includes("核对剩余消息（清空后）") && nextContext.includes("上下文检查完成");
   assert.ok(!nextContext.includes("第二条测试消息") && nextContext.includes("第二条回复内容"), "保留回答且删掉提问");
 
+  const answerOnly = await rp.evaluate(panel, `(async () => {
+    const all = await chrome.storage.local.get(null);
+    for (const [key, history] of Object.entries(all)) {
+      if (!key.startsWith('history:')) continue;
+      const first = history.entries.findIndex(e => e.item.msg?.event?.delivery?.text === '已核对早期内容');
+      if (first <= 0) continue;
+      const entries = history.entries.slice(first);
+      entries.push({ seq: history.seqFloor, occurredAt: Date.now(), item: {kind:'server',msg:{type:'agent_event',sessionId:'worker-1',event:{kind:'text_delta',delta:'后台助手独有的文本'}}} });
+      await chrome.storage.local.set({ [key]: { ...history, entries } });
+      return true;
+    }
+    return false;
+  })()`);
+  assert.equal(answerOnly, true, "将侧栏回放截到首条可见消息是助手回答");
+  await rp.restart();
+  panel = await openMainPanel();
+  await until(async () => (await panelState(panel)).text.includes("已核对早期内容") || undefined, 15000, "只重放末尾回答");
+  await sendTurn(panel, "再问一句", "最新消息仍要保留");
+
+  await hoverElement(panel, "#messages .msg.assistant", 0);
+  await clickMessageDelete(panel, "#messages .msg.assistant", 0);
+  await rp.click(panel, ".confirm-dialog .btn-danger");
+  await until(async () => await rp.evaluate(panel, '!document.querySelector(".confirm-dialog")') || undefined, 5000, "完成删除确认");
+  await until(async () => !(await panelState(panel)).text.includes("已核对早期内容") || undefined, 5000, "删除窗口开头的回答");
+  nextContext = "";
+  await sendTurn(panel, "核对剩余消息（旧回答）", "旧回答检查完成");
+  const deletedReplyReturned = nextContext.includes("已核对早期内容");
+  const workerIncluded = nextContext.includes("后台助手独有的文本");
+  assert.ok(nextContext.includes("核对剩余消息（历史记录）"), "保留被删除回答之前的用户提问");
   await rp.evaluate(panel, 'chrome.storage.local.remove(["inproc_model_config","inproc_cred:custom"])');
   await rp.restart();
   const offlineTarget = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#data` });
@@ -368,6 +442,7 @@ try {
   await rp.click(offline, ".confirm-dialog .btn-danger");
   await until(async () => await rp.evaluate(offline, 'document.querySelector("#chat-history-status")?.textContent.includes("已清空")') || undefined, 15000, "未连接模型时清空记录");
   const remainingTasks = await tasks();
+  assert.deepEqual({ importedReturned, imageReturned, deletedReplyReturned, workerIncluded }, { importedReturned: false, imageReturned: false, deletedReplyReturned: false, workerIncluded: false }, "重启后不再导入已删除的阅读问答，旧图片、被删回答和后台助手的消息都不可重新出现");
   assert.deepEqual({ canCreate, earlier, remainingTasks }, { canCreate: true, earlier: true, remainingTasks: 0 }, "清空后允许新建、保留单删窗口前的对话、断开模型后清空任务记录");
 } catch (error) {
   failure = error instanceof Error ? `${error.message}\n${error.stack}` : String(error);
