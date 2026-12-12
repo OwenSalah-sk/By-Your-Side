@@ -14,7 +14,7 @@ const PAGE_HTML = (label: string) => `<!doctype html><meta charset="utf-8"><titl
 <style>body{margin:40px;font:14px -apple-system,"PingFang SC",sans-serif}#tap{margin-top:120px;padding:10px 18px}</style>
 <script>addEventListener("pageshow", event => window.fromCache = event.persisted)</script>
 <h1>${label}</h1>
-<button id="tap" onclick="window.taps=(window.taps||0)+1">点击测试</button>`;
+<label><input type="checkbox" id="agree">我已核对</label><button id="tap" onclick="window.taps=(window.taps||0)+1">点击测试</button>`;
 
 const site = createServer((req, res) => {
   const path = req.url ?? "/";
@@ -25,14 +25,21 @@ await new Promise<void>(resolve => site.listen(0, "127.0.0.1", resolve));
 const port = siteAddress(site).port;
 const origin = `http://127.0.0.1:${port}`;
 
-const TASK = "点一下点击测试按钮";
+const TASK = "我核对后，帮我点一下点击测试按钮";
 const model = await startScriptedModel([{
-  match: TASK,
+  match: "[HANDOFF BOUNDARY]",
   steps: [
-    { tool: { name: "tabs", args: { action: "active" } } },
     { tool: { name: "click", args: { target: "#tap", label: "点击测试" } }, delayMs: 1200 },
     { tool: { name: "hover", args: { target: "#tap", label: "点击测试" } }, delayMs: 1200 },
     { text: "已经点好了。" },
+  ],
+}, {
+  match: TASK,
+  steps: [
+    { tool: { name: "tabs", args: { action: "active" } } },
+    { tool: { name: "snapshot", args: {} } },
+    { tool: { name: "hover", args: { target: "#agree", label: "核对" } } },
+    { tool: { name: "hand_to_user", args: { ask: "请勾选我已核对。", targets: ["#agree"] } } },
   ],
 }]);
 
@@ -127,20 +134,6 @@ try {
   assert.equal(bfSnap.bodies, 0, "关闭状态下后退不显示待机光标");
   check("关闭状态下从往返缓存恢复仍不显示待机光标", true, { fromCache, ...bfSnap });
 
-  await isolated("const cursor = window.__sideagent.cursor; cursor.move(150, 100); return cursor.leaveTowardPanel();");
-  await isolated("return window.__sideagent.cursor.returnFromPanel();");
-  await isolated("window.__sideagent.cursor.move(240, 180); return true;");
-  const opacity = await isolated<number>(`
-    const overlay = document.querySelector('[data-sideagent-overlay="cursor"]');
-    const cursor = chrome.dom.openOrClosedShadowRoot(overlay).querySelector('.cursor[data-primary=true]');
-    return Promise.all(cursor.getAnimations().map(animation => animation.finished))
-      .then(() => Number(getComputedStyle(cursor).opacity));
-  `);
-  assert.ok(opacity > 0, "接管后再交还，移动中的助手鼠标不能透明");
-  check("交还后鼠标重新可见", true, { opacity });
-  await isolated("window.__sideagent.cursor.park(); return true;");
-  await until(async () => (await snapshot()).hidden || undefined, 5_000, "交还后回到待机");
-
   await rp.cdp.send("Target.activateTarget", { targetId: siteTarget });
   await rp.evaluate(
     panel,
@@ -155,12 +148,27 @@ try {
   await rp.typeText(panel, TASK);
   await rp.pressEnter(panel);
 
+  await until(async () => await rp!.evaluate(panel, 'document.querySelector(".handoff-card button")?.innerText.includes("交还")') || undefined, 30_000, "等待用户核对并交还");
+  assert.equal(await rp.evaluate(page, "window.taps || 0"), 0, "交还前助手不得继续操作");
+  await rp.screenshot(panel, join(out, "handoff.png"));
+  await rp.click(page, "#agree");
+  assert.equal(await rp.evaluate(page, "document.querySelector('#agree').checked"), true);
+  await rp.click(panel, ".handoff-card button");
+  await until(async () => await rp!.evaluate(panel, '!!document.querySelector(".handoff-done")') || undefined, 10_000, "用户已交还");
   let visibleWhileActing = false;
   const answered = () => rp!.evaluate(panel, '[...document.querySelectorAll("#messages .msg.assistant")].some(m => m.textContent.includes("已经点好了"))') as Promise<boolean>;
 
   for (const deadline = Date.now() + 60_000; Date.now() < deadline && !(await answered()); await sleep(80)) {
     const s = await snapshot();
     if (!visibleWhileActing && s.bodies > 0 && !s.hidden && s.state && !s.state.resting) {
+      const opacity = await isolated<number>(`
+        const overlay = document.querySelector('[data-sideagent-overlay="cursor"]');
+        const cursor = chrome.dom.openOrClosedShadowRoot(overlay).querySelector('.cursor:not(.rest):not(.hidden)');
+        if (!cursor) return 0;
+        return Promise.allSettled(cursor.getAnimations().map(animation => animation.finished))
+          .then(() => Number(getComputedStyle(cursor).opacity));
+      `);
+      if (!opacity) continue;
       visibleWhileActing = true;
       await rp.screenshot(page, join(out, "acting.png"));
     }
@@ -169,8 +177,8 @@ try {
   await until(async () => (await answered()) || undefined, 5_000, "助手完成点击任务");
   const taps = await rp.evaluate(page, "window.taps || 0") as number;
   assert.equal(taps, 1, "助手应实际点击到按钮");
-  assert.equal(visibleWhileActing, true, "关闭待机光标后，执行操作时仍应显示助手鼠标");
-  check("关闭待机光标时，执行操作过程中正常显示助手鼠标", true, { visibleWhileActing, taps });
+  assert.equal(visibleWhileActing, true, "交还后实际执行操作时，助手鼠标不能透明");
+  check("关闭待机光标后，用户核对并交还，助手恢复操作时鼠标可见", true, { visibleWhileActing, taps });
 
   const afterTask = await until(async () => {
     const s = await snapshot();
