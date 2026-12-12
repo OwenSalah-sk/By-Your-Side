@@ -1137,7 +1137,7 @@ async function startLogin(hasNativePermission = false): Promise<void> {
       const actions = document.createElement("div");
       actions.className = "d-actions";
       if (reason === ANTIGRAVITY_MISSING_HOST) {
-        flowLine("在终端运行连接程序安装命令后重试：");
+        flowLine("请在终端进入 By Your Side 项目根目录（含 connector 文件夹），运行安装命令后重试。");
         const copy = document.createElement("button");
         copy.type = "button";
         copy.className = "btn";
