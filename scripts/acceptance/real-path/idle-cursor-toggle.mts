@@ -12,6 +12,7 @@ await mkdir(out, { recursive: true });
 
 const PAGE_HTML = (label: string) => `<!doctype html><meta charset="utf-8"><title>${label}</title>
 <style>body{margin:40px;font:14px -apple-system,"PingFang SC",sans-serif}#tap{margin-top:120px;padding:10px 18px}</style>
+<script>addEventListener("pageshow", event => window.fromCache = event.persisted)</script>
 <h1>${label}</h1>
 <button id="tap" onclick="window.taps=(window.taps||0)+1">点击测试</button>`;
 
@@ -114,12 +115,30 @@ try {
   assert.equal(freshSnap.hidden, true, "关闭状态下新开网页 cursorHidden 应为 true");
   check("关闭状态下新开网页不显示待机光标", true, freshSnap);
 
-  await rp.evaluate(page, 'dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); true');
-  await sleep(400);
+  const { currentIndex, entries } = await rp.cdp.send("Page.getNavigationHistory", {}, page);
+  await rp.cdp.send("Page.navigate", { url: `${origin}/away` }, page);
+  await until(async () => await rp!.evaluate(page, "location.pathname === '/away' && document.readyState === 'complete'") || undefined, 10_000, "离开第二页");
+  await rp.cdp.send("Page.navigateToHistoryEntry", { entryId: entries[currentIndex].id }, page);
+  await until(async () => await rp!.evaluate(page, "location.pathname === '/second' && typeof window.fromCache === 'boolean'") || undefined, 10_000, "后退回第二页");
+  const fromCache = await rp.evaluate(page, "window.fromCache");
+  assert.equal(fromCache, true, "浏览器应从往返缓存恢复第二页");
+  await until(async () => await isolated<boolean>("return !!window.__sideagent?.cursor;") || undefined, 10_000, "后退后扩展已就绪");
   const bfSnap = await snapshot();
-  assert.equal(bfSnap.bodies, 0, "关闭状态下 BFCache 恢复后不显示待机光标");
-  assert.equal(bfSnap.hidden, true, "关闭状态下 BFCache 恢复后 cursorHidden 应为 true");
-  check("关闭状态下 BFCache 恢复后仍不显示待机光标", true, bfSnap);
+  assert.equal(bfSnap.bodies, 0, "关闭状态下后退不显示待机光标");
+  check("关闭状态下从往返缓存恢复仍不显示待机光标", true, { fromCache, ...bfSnap });
+
+  await isolated("const cursor = window.__sideagent.cursor; cursor.move(150, 100); return cursor.leaveTowardPanel();");
+  await isolated("return window.__sideagent.cursor.returnFromPanel();");
+  await isolated("window.__sideagent.cursor.move(240, 180); return true;");
+  const opacity = await isolated<number>(`
+    const overlay = document.querySelector('[data-sideagent-overlay="cursor"]');
+    const cursor = chrome.dom.openOrClosedShadowRoot(overlay).querySelector('.cursor[data-primary=true]');
+    return Number(getComputedStyle(cursor).opacity);
+  `);
+  assert.ok(opacity > 0, "接管后再交还，移动中的助手鼠标不能透明");
+  check("交还后鼠标重新可见", true, { opacity });
+  await isolated("window.__sideagent.cursor.park(); return true;");
+  await until(async () => (await snapshot()).hidden || undefined, 5_000, "交还后回到待机");
 
   await rp.cdp.send("Target.activateTarget", { targetId: siteTarget });
   await rp.evaluate(
