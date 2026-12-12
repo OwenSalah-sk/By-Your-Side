@@ -15,6 +15,7 @@ let releaseTask!: () => void;
 const blocked = new Promise<void>(resolve => { releaseTask = resolve; });
 let taskStarted = false;
 const model = await startScriptedModel([
+  { match: "核对剩余消息（历史记录）", steps: [{ text: "已核对早期内容" }] },
   { match: "核对剩余消息（重启后）", steps: [{ text: "已核对重启后的记录" }] },
   { match: "核对剩余消息", steps: [{ text: "上下文检查完成" }] },
   { match: "第一条测试消息", steps: [{ text: "第一条回复内容" }] },
@@ -263,6 +264,26 @@ try {
   await rp.evaluate(panel, `chrome.storage.session.set({ pendingAsk: { conversationId: 'default', tabId: 1, url: 'https://example.invalid/', title: '引用', text: '未发送的引用', draft: '尚未发送的提问' } })`);
   await rp.focusForTyping(panel, "#input");
   await rp.typeText(panel, "尚未发送的草稿");
+  const other = await rp.cdp.send("Target.createTarget", { url: "about:blank", background: true });
+  const pendingPanel = await rp.attach(other.targetId);
+  await rp.cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: `{
+    const connect = chrome.runtime.connect.bind(chrome.runtime);
+    chrome.runtime.connect = (...args) => {
+      const port = connect(...args);
+      const send = port.postMessage.bind(port);
+      port.postMessage = message => {
+        if (window.holdCreation && message.msg?.type === 'conversation_create') return;
+        send(message);
+      };
+      return port;
+    };
+  }` }, pendingPanel);
+  await rp.cdp.send("Page.navigate", { url: `chrome-extension://${rp.extensionId}/sidepanel.html` }, pendingPanel);
+  await until(async () => (await panelState(pendingPanel)).ready || undefined, 15000, "另一侧栏已就绪");
+  await rp.evaluate(pendingPanel, "window.holdCreation = true");
+  await rp.click(pendingPanel, "#conversation-new");
+  assert.equal(await rp.evaluate(pendingPanel, 'document.querySelector("#conversation-new").disabled'), true, "模拟新会话仍在创建");
+
   await rp.click(settings, "#chat-history-clear");
   await until(async () => await rp.evaluate(settings, `document.querySelector('.confirm-dialog')?.open`) || undefined, 5000, "空闲后重新确认");
   await rp.click(settings, ".confirm-dialog .btn-danger");
@@ -274,6 +295,8 @@ try {
   }, 15000, "侧栏立即清空");
   await rp.screenshot(panel, join(out, "05-after-clear.png"));
 
+  const canCreate = await rp.evaluate(pendingPanel, 'document.querySelector("#conversation-new").disabled === false');
+  await rp.cdp.send("Target.closeTarget", { targetId: other.targetId });
   const storageAfterClear = await rp.evaluate(panel, `chrome.storage.local.get(null).then(all => ({
     historyKeys: Object.keys(all).filter(k => k.startsWith('history:')),
     hasModelConfig: !!all.inproc_model_config,
@@ -299,6 +322,53 @@ try {
   await sendTurn(panel, "核对剩余消息（清空后）", "上下文检查完成");
   assert.ok(nextContext && !/第一条测试消息|第二条测试消息|第一条回复内容|第二条回复内容|第二会话消息|等待任务结束/.test(nextContext), "清空后首条请求不能带旧会话");
   evidence.contextChecked = true;
+  await sendTurn(panel, "第二条测试消息", "第二条回复内容");
+  const cropped = await rp.evaluate(panel, `(async () => {
+    const all = await chrome.storage.local.get(null);
+    for (const [key, history] of Object.entries(all)) {
+      if (!key.startsWith('history:')) continue;
+      const first = history.entries.findIndex(e => e.item.kind === 'user' && e.item.text === '第二条测试消息');
+      if (first <= 0) continue;
+      await chrome.storage.local.set({ [key]: { ...history, entries: history.entries.slice(first) } });
+      return true;
+    }
+    return false;
+  })()`);
+  assert.equal(cropped, true, "构造只保留末尾的侧栏回放窗口");
+  await rp.restart();
+  panel = await openMainPanel();
+  await until(async () => (await panelState(panel)).text.includes("第二条回复内容") || undefined, 15000, "重启加载回放窗口");
+  assert.ok(!(await panelState(panel)).text.includes("核对剩余消息（清空后）"), "早期内容不在侧栏回放中");
+  await hoverElement(panel, "#messages .msg.user", 0);
+  await clickMessageDelete(panel, "#messages .msg.user", 0);
+  await rp.click(panel, ".confirm-dialog .btn-danger");
+  await until(async () => !(await panelState(panel)).users.length || undefined, 10000, "删除窗口中的提问");
+  nextContext = "";
+  await sendTurn(panel, "核对剩余消息（历史记录）", "已核对早期内容");
+  const earlier = nextContext.includes("核对剩余消息（清空后）") && nextContext.includes("上下文检查完成");
+  assert.ok(!nextContext.includes("第二条测试消息") && nextContext.includes("第二条回复内容"), "保留回答且删掉提问");
+
+  await rp.evaluate(panel, 'chrome.storage.local.remove(["inproc_model_config","inproc_cred:custom"])');
+  await rp.restart();
+  const offlineTarget = await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#data` });
+  const offline = await rp.attach(offlineTarget.targetId);
+  await until(async () => await rp.evaluate(offline, 'document.querySelector("#chat-history-clear")?.checkVisibility()') || undefined, 15000, "未连接模型时打开设置");
+  const tasks = () => rp.evaluate(offline, `new Promise((resolve, reject) => {
+    const req = indexedDB.open("sideagent-memory");
+    req.onsuccess = () => {
+      const db = req.result;
+      const q = db.transaction("kv").objectStore("kv").get("task-records");
+      q.onsuccess = () => { db.close(); resolve(JSON.parse(q.result || "{}").tasks?.length ?? 0); };
+      q.onerror = () => reject(q.error);
+    };
+    req.onerror = () => reject(req.error);
+  })`);
+  assert.ok(Number(await tasks()) > 0, "未连接模型前已有任务记录");
+  await rp.click(offline, "#chat-history-clear");
+  await rp.click(offline, ".confirm-dialog .btn-danger");
+  await until(async () => await rp.evaluate(offline, 'document.querySelector("#chat-history-status")?.textContent.includes("已清空")') || undefined, 15000, "未连接模型时清空记录");
+  const remainingTasks = await tasks();
+  assert.deepEqual({ canCreate, earlier, remainingTasks }, { canCreate: true, earlier: true, remainingTasks: 0 }, "清空后允许新建、保留单删窗口前的对话、断开模型后清空任务记录");
 } catch (error) {
   failure = error instanceof Error ? `${error.message}\n${error.stack}` : String(error);
 } finally {
