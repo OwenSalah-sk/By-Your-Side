@@ -141,13 +141,14 @@ try {
   await until(async () => await rp.evaluate(panel, ready), 60_000, "第二轮结束");
   await rp.screenshot(panel, join(out, "c-quick.png"));
 
-  await rp.click(panel, "#input");
+  await rp.focusForTyping(panel, "#input");
   await rp.typeText(panel, "草稿还没发");
+  check("e 添加文件前输入框中有草稿文字", await rp.evaluate(panel, 'document.querySelector("#input").value === "草稿还没发"') === true, {});
   await attach(["weekly-report.docx"]);
   await until(async () => await rp.evaluate(panel, `!!document.querySelector("#attachments-strip .tile-file.complete")`) || undefined, 30_000, "草稿里的文件读完");
-  await sleep(500);
+  const origin = await rp.evaluate(panel, "performance.timeOrigin");
   await rp.cdp.send("Page.reload", {}, panel);
-  await until(async () => await rp.evaluate(panel, ready).catch(() => false), 60_000, "侧栏重新打开");
+  await until(async () => await rp.evaluate(panel, `performance.timeOrigin !== ${origin} && (${ready})`).catch(() => false), 60_000, "侧栏重新打开");
   const restored = await until(async () => {
     const state = await rp.evaluate(panel, `({ text: document.querySelector("#input")?.value ?? "", files: ${tiles} })`) as { text: string; files: Array<{ name: string; meta: string; done: boolean }> };
 
