@@ -27,6 +27,7 @@ import { syncColorScheme, syncColorTone } from "../shared/color-tone.js";
 import { dropPendingMessage, holdPendingMessage, noteNeedsModelManual, playConnectArrival, renderReceipt } from "./receipt-view.js";
 import { receiptCopy } from "./receipt-copy.js";
 import { handoffChoices } from "../../../shared/handoff-choice.js";
+import { DEFAULT_SEND_SHORTCUT, parseSendShortcut, SEND_SHORTCUT_KEY, sendShortcutLabel, shouldSendOnKeydown, type SendShortcut } from "../../../shared/send-shortcut.js";
 import type { TaskReceipt, TaskActionRequest } from "../../../shared/task-actions.js";
 import DOMPurify from "dompurify";
 import { createElement as icon, ArrowUp, Square, Hand, Check, CircleAlert, Ellipsis, SquarePen, LoaderCircle, BookOpen, SlidersHorizontal, PictureInPicture2 } from "lucide";
@@ -257,7 +258,11 @@ const PLACEHOLDER_NO_MODEL = "也可以先写下想做的事，连上模型后�
 
 const PLACEHOLDER_RUNNING = "补充或改方向…";
 
-const PLACEHOLDER_USER = "补充要求，按 Enter 保存。点「交还」后生效";
+let sendShortcut: SendShortcut = DEFAULT_SEND_SHORTCUT;
+
+const sendShortcutText = (): string => sendShortcutLabel(sendShortcut, navigator.platform);
+
+const userTakeoverPlaceholder = (): string => `补充要求，按 ${sendShortcutText()} 保存。点「交还」后生效`;
 
 const PLACEHOLDER_DRAINING = "正在接管，助手不再做新的操作。";
 
@@ -386,7 +391,7 @@ app.innerHTML = `
           <span id="composer-spacer"></span>
         </div>
         <button id="steer-send-btn" type="button" title="发出插话（Enter）" aria-label="发出插话" hidden></button>
-        <button id="send-btn" class="kinetic-morph-button" type="button" title="发送">
+        <button id="send-btn" class="kinetic-morph-button" type="button" title="发送（Enter）">
           <span class="morph-icon-send"></span>
           <span class="morph-icon-stop"></span>
         </button>
@@ -2928,7 +2933,7 @@ function setSessionState(sessionId: string, state: AgentRunState): void {
     sendBtn.hidden = false;
   } else {
     sendBtn.classList.remove("stopping");
-    sendBtn.title = "发送";
+    sendBtn.title = `发送（${sendShortcutText()}）`;
     sendBtn.hidden = !flags.sendVisible;
   }
 
@@ -2947,7 +2952,7 @@ function setSessionState(sessionId: string, state: AgentRunState): void {
       : teamView?.phase === "partial" || teamView?.phase === "restoring"
         ? PLACEHOLDER_PARTIAL
         : flags.composer === "user"
-          ? (handoffCard?.dataset.choice === "true" ? "回复你的选择，我会接着做" : handoffCard ? "做好了说一声，我接着做" : PLACEHOLDER_USER)
+          ? (handoffCard?.dataset.choice === "true" ? "回复你的选择，我会接着做" : handoffCard ? "做好了说一声，我接着做" : userTakeoverPlaceholder())
           : flags.composer === "running"
             ? PLACEHOLDER_RUNNING
             : idlePlaceholder();
@@ -5789,12 +5794,32 @@ window.addEventListener("pagehide", () => {
   uiEvent("ui_panel_close", { openMs: Date.now() - panelOpenedAt });
 });
 
+function applySendShortcut(next: SendShortcut): void {
+  sendShortcut = next;
+  const keyLabel = sendShortcutText();
+  steerSendBtn.title = `发出插话（${keyLabel}）`;
+  if (!panelActivity.abortVisible) sendBtn.title = `发送（${keyLabel}）`;
+  if (panelActivity.composer === "user" && !handoffCard && teamView?.phase !== "draining" && teamView?.phase !== "partial" && teamView?.phase !== "restoring") {
+    inputEl.placeholder = userTakeoverPlaceholder();
+  }
+}
+
+void chrome.storage.local.get(SEND_SHORTCUT_KEY).then((stored) => {
+  applySendShortcut(parseSendShortcut(stored[SEND_SHORTCUT_KEY]));
+}, () => undefined);
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && SEND_SHORTCUT_KEY in changes) {
+    applySendShortcut(parseSendShortcut(changes[SEND_SHORTCUT_KEY]?.newValue));
+  }
+});
+
 inputEl.addEventListener("keydown", (e) => {
   if (tabMentions.handleKeydown(e)) return;
   if (slashSkills.handleKeydown(e)) return;
   if (answerCommand.handleKeydown(e)) return;
 
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (shouldSendOnKeydown(e, sendShortcut)) {
     e.preventDefault();
     sendInput();
   }

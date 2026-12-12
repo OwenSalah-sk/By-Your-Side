@@ -27,6 +27,7 @@ import { CUSTOM_TRANSLATION_STYLE_MAX_CHARS, parseTranslationStyle, TRANSLATION_
 import { isSubscriptionKey, PTT_SPEAK_RESULT, PTT_SPEECH_KEY } from "../shared/ptt.js";
 import { OPEN_THREADS_KEY } from "../sidepanel/open-threads.js";
 import { ATTENTION_CUES_KEY, isCuesOn } from "../shared/cues.js";
+import { DEFAULT_SEND_SHORTCUT, parseSendShortcut, SEND_SHORTCUT_KEY, sendShortcutOptions, type SendShortcut } from "../../../shared/send-shortcut.js";
 import { CUSTOM_PERSONA_MAX_CHARS, DEFAULT_STEP_VOICE, GPT_LIVE_MODEL, isStepVoice, ORB_STYLE_STORAGE_KEY, ORB_STYLES, parseOrbStyle, parseVoicePersona, STEP_VOICE_STORAGE_KEY, STEP_VOICES, VOICE_PERSONA_STORAGE_KEY, VOICE_PERSONAS, type OrbStyle, type VoicePersona } from "../../../shared/voice.js";
 import { syncColorScheme, syncColorTone } from "../shared/color-tone.js";
 import { renderSettings } from "./view.js";
@@ -1524,6 +1525,8 @@ async function reloadSettings(): Promise<void> {
   $<HTMLInputElement>("continuous-delegation").checked = stored[CONTINUATION_KEY] === true;
   openThreads.checked = stored[OPEN_THREADS_KEY] !== false;
   attentionCues.checked = isCuesOn(stored[ATTENTION_CUES_KEY]);
+  savedSendShortcut = parseSendShortcut(stored[SEND_SHORTCUT_KEY]);
+  renderSendShortcuts(savedSendShortcut);
   renderMainModel();
   renderRegions();
   renderCredentialState();
@@ -1551,6 +1554,7 @@ const timbreList = $("timbre-list");
 const sample = new Audio();
 let savedTimbre = DEFAULT_STEP_VOICE;
 let savedOrbStyle: OrbStyle = "dusk";
+let savedSendShortcut: SendShortcut = DEFAULT_SEND_SHORTCUT;
 
 function radioRow(className: string, label: string, checked: boolean, meta = ""): HTMLButtonElement {
   const pick = document.createElement("button");
@@ -1647,6 +1651,34 @@ function renderTimbres(current: string): void {
 }
 
 const orbList = $("orb-list");
+
+const sendShortcutList = $("send-shortcut-list");
+
+function renderSendShortcuts(current: SendShortcut): void {
+  sendShortcutList.replaceChildren(...sendShortcutOptions(navigator.platform).map((option) => {
+    const row = document.createElement("div");
+    row.className = "radio-row";
+    const pick = radioRow("send-shortcut-option", option.label, option.id === current, option.summary);
+    pick.dataset.sendShortcut = option.id;
+    pick.addEventListener("click", () => {
+      if (option.id === savedSendShortcut) return;
+      const previous = savedSendShortcut;
+      savedSendShortcut = option.id;
+      renderSendShortcuts(option.id);
+      void chrome.storage.local.set({ [SEND_SHORTCUT_KEY]: option.id }).then(
+        () => notifySettings("发送快捷键已切换。"),
+        (error) => {
+          savedSendShortcut = previous;
+          renderSendShortcuts(previous);
+          notifySettings(`发送快捷键没有保存：${plainError(error, "请再试一次")}`, "err");
+        },
+      );
+    });
+    row.append(pick);
+
+    return row;
+  }));
+}
 
 function renderOrbStyles(current: OrbStyle): void {
   orbList.replaceChildren(...ORB_STYLES.map((style) => {
@@ -1972,7 +2004,7 @@ bindToggle(speakToggle, PTT_SPEAK_RESULT, renderSpeechState);
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && ANTIGRAVITY_CATALOG_KEY in changes) { void reload(); return; }
-  if (area === "local" && Object.keys(changes).some((k) => k === CODEX_CATALOG_KEY || k === CUSTOM_CATALOG_KEY || k === INPROC_CONFIG_KEY || k === INPROC_FAST_CONFIG_KEY || k === INPROC_BACKUP_CONFIG_KEY || k === INPROC_VOICE_KEY || k === INPROC_VOICE_MODEL_KEY || k === PTT_SPEECH_KEY || k === PTT_SPEAK_RESULT || k === STEP_VOICE_STORAGE_KEY || k === VOICE_PERSONA_STORAGE_KEY || k === VOICE_CHAT_LAB_KEY || k === PTT_LAB_KEY || k === SELECTION_BAR_KEY || k === READING_ALOUD_KEY || k === NUDGE_KEY || k === OPEN_THREADS_KEY || k === ATTENTION_CUES_KEY || k === ORB_STYLE_STORAGE_KEY || k === BROWSE_ON_KEY || k === MINI_APPS_KEY || k === TRANSLATION_STYLE_KEY || k === EDGE_ENTRY_KEY || k.startsWith(CONNECTION_PREFIX) || k.startsWith(INPROC_CREDENTIAL_PREFIX))) void reload();
+  if (area === "local" && Object.keys(changes).some((k) => k === CODEX_CATALOG_KEY || k === CUSTOM_CATALOG_KEY || k === INPROC_CONFIG_KEY || k === INPROC_FAST_CONFIG_KEY || k === INPROC_BACKUP_CONFIG_KEY || k === INPROC_VOICE_KEY || k === INPROC_VOICE_MODEL_KEY || k === PTT_SPEECH_KEY || k === PTT_SPEAK_RESULT || k === STEP_VOICE_STORAGE_KEY || k === VOICE_PERSONA_STORAGE_KEY || k === VOICE_CHAT_LAB_KEY || k === PTT_LAB_KEY || k === SELECTION_BAR_KEY || k === READING_ALOUD_KEY || k === NUDGE_KEY || k === OPEN_THREADS_KEY || k === ATTENTION_CUES_KEY || k === SEND_SHORTCUT_KEY || k === ORB_STYLE_STORAGE_KEY || k === BROWSE_ON_KEY || k === MINI_APPS_KEY || k === TRANSLATION_STYLE_KEY || k === EDGE_ENTRY_KEY || k.startsWith(CONNECTION_PREFIX) || k.startsWith(INPROC_CREDENTIAL_PREFIX))) void reload();
 });
 
 const autoConnect = new URLSearchParams(location.search).get("connect");
