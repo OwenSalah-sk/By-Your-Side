@@ -5305,6 +5305,9 @@ function handleMessagesDeleted(seqs: number[]): void {
 
 function handleChatHistoryCleared(nextConversations: ConversationSummary[], nextSelectedId: string): void {
   finishBootSession();
+  if (bootCreateTimer !== null) clearTimeout(bootCreateTimer);
+  bootCreateTimer = null;
+  creation = { phase: "idle" };
   conversations.clear();
   for (const c of nextConversations) upsertConversation(c);
   draftGeneration = readDraftGeneration();

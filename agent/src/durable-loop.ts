@@ -412,13 +412,25 @@ export class DurableAgentLoop implements AgentLoop {
     }, ctx);
   }
 
-  async replaceHistory(turns: readonly HistoryMessage[]): Promise<void> {
+  async replaceHistory(turns: readonly HistoryMessage[], windowStart?: number): Promise<void> {
     await this.ready;
     await this.flushPersistence();
     if (!this.conversation || this.busy) throw new Error("请先停止任务，再删除消息。");
-    const model: Message[] = turns.map(({ role, text, images }) => role === "user"
-      ? { role, content: images?.length ? [{ type: "text", text }, ...images] : text, timestamp: Date.now() }
-      : { ...this.blankAssistant(), content: [{ type: "text", text }] });
+    const model: Message[] = [];
+    if (windowStart !== undefined) {
+      // WHY: The sidebar persists only a bounded suffix. Keep the preceding active context, including images and tool results.
+      const active = await this.conversation.context(ctx);
+      for (const message of active.messages) {
+        if (message.role === "system") continue;
+        if (message.timestamp >= windowStart) break;
+        model.push(message);
+      }
+    }
+    for (const { role, text, images, timestamp = Date.now() } of turns) {
+      model.push(role === "user"
+        ? { role, content: images?.length ? [{ type: "text", text }, ...images] : text, timestamp }
+        : { ...this.blankAssistant(), timestamp, content: [{ type: "text", text }] });
+    }
     await this.conversation.submit({ type: "write", entry: { kind: "sideagent.history", head: "self", model } }, ctx);
     this.messages = model;
     this.runStart = model.length;

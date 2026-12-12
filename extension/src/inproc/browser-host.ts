@@ -89,6 +89,8 @@ export function startInprocHost(deps: InprocHostDeps): void {
   });
   void models.loadProviderModels().catch((error: unknown) => log(`provider model list unavailable: ${String(error)}`));
 
+  const taskRecords = new TaskRecordStore(deps.document?.("task-records") ?? new IdbDocument("task-records"));
+
   async function ensureCore(): Promise<HostCore> {
     if (runtime.phase === "ready") return runtime.core;
 
@@ -116,7 +118,7 @@ export function startInprocHost(deps: InprocHostDeps): void {
     const siteNotes = new SiteNotesStore(document("site-notes"));
     const learnedOperations = new LearnedOperationStore(document("learned-operations"));
     const pending = openConversationStore(log).then(store => startHostCore({
-      taskRecords: new TaskRecordStore(document('task-records')),
+      taskRecords,
       continuationEnabled: pushedContinuation,
       siteNotes,
       store,
@@ -280,6 +282,7 @@ export function startInprocHost(deps: InprocHostDeps): void {
     deferredCreates.length = 0;
 
     try {
+      await taskRecords.clear();
       await clearConversationsDb();
       await clearAllSessionData();
       await clearDurableStorage();

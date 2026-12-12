@@ -260,17 +260,18 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
   retainedTurns(drop: Set<number>): import("../../../shared/protocol.js").ChatTurn[] {
     const turns: import("../../../shared/protocol.js").ChatTurn[] = [];
     let partial = "";
+    let startedAt: number | undefined;
     const finish = () => {
-      if (partial.trim()) turns.push({ role: "assistant", text: partial });
+      if (partial.trim()) turns.push({ role: "assistant", text: partial, timestamp: startedAt });
       partial = "";
     };
-    for (const { seq, item } of this.entries) {
+    for (const { seq, item, occurredAt } of this.entries) {
       if (item.kind === "user") {
         finish();
         if (drop.has(seq) || item.undelivered) continue;
         const page = item.context;
         turns.push({
-          role: "user", text: item.text, attachments: item.attachments,
+          role: "user", text: item.text, attachments: item.attachments, timestamp: occurredAt,
           context: page ? {
             tabId: page.tabId ?? -1, title: page.title, url: page.url,
             ...(page.selection ? { selection: { text: page.selection } } : {}),
@@ -280,10 +281,13 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
       }
       if (item.msg.type !== "agent_event") continue;
       const event = item.msg.event;
-      if (event.kind === "text_delta" && !drop.has(seq)) partial += event.delta;
+      if (event.kind === "text_delta" && !drop.has(seq)) {
+        if (!partial) startedAt = occurredAt;
+        partial += event.delta;
+      }
       if (event.kind === "user_delivery") {
         partial = "";
-        if (!drop.has(seq)) turns.push({ role: "assistant", text: event.delivery.text });
+        if (!drop.has(seq)) turns.push({ role: "assistant", text: event.delivery.text, timestamp: occurredAt });
       }
       if (event.kind === "agent_end") finish();
     }
