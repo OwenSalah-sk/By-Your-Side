@@ -133,7 +133,8 @@ try {
   const opacity = await isolated<number>(`
     const overlay = document.querySelector('[data-sideagent-overlay="cursor"]');
     const cursor = chrome.dom.openOrClosedShadowRoot(overlay).querySelector('.cursor[data-primary=true]');
-    return Number(getComputedStyle(cursor).opacity);
+    return Promise.all(cursor.getAnimations().map(animation => animation.finished))
+      .then(() => Number(getComputedStyle(cursor).opacity));
   `);
   assert.ok(opacity > 0, "接管后再交还，移动中的助手鼠标不能透明");
   check("交还后鼠标重新可见", true, { opacity });
