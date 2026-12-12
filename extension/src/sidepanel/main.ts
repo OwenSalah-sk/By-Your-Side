@@ -86,7 +86,7 @@ import type { TaskView } from "../../../shared/task-view.js";
 import { plainStep } from "../../../shared/user-facing.js";
 import { ResumeEntry } from "./resume-entry.js";
 import { deliveryPresentation } from "./delivery-presentation.js";
-import { PANEL_PORT_NAME, parseDeliveryReceipt, type BgToPanel, type DeliveryReceipt, type FillUndoView, type PanelHistoryEntry, type PanelToBg, type UserTurnContext } from "../relay.js";
+import { DRAFT_GENERATION, PANEL_PORT_NAME, parseDeliveryReceipt, type BgToPanel, type DeliveryReceipt, type FillUndoView, type PanelHistoryEntry, type PanelToBg, type UserTurnContext } from "../relay.js";
 import { ASK_STORE, type PendingAsk } from "../shared/ask-selection.js";
 import { NUDGE_DRAFT_KEY } from "../shared/nudge.js";
 import { installProactiveCard } from "./proactive-card.js";
@@ -714,6 +714,8 @@ let draftRevision = 0;
 let currentDraftReady = false;
 
 let draftWrites = Promise.resolve();
+const readDraftGeneration = async () => (await chrome.storage.session.get(DRAFT_GENERATION))[DRAFT_GENERATION] ?? "";
+let draftGeneration = readDraftGeneration();
 
 const DRAFT_KEY = "sideagent_conversation_draft:";
 
@@ -723,7 +725,11 @@ const draftFingerprint = (draft: ConversationDraft): string => JSON.stringify({ 
 
 function writeDraft(id: string, draft: ConversationDraft, withAttachments: boolean): void {
   const { attachments: atts, ...rest } = draft;
-  draftWrites = draftWrites.catch(() => {}).then(() => chrome.storage.local.set({ [DRAFT_KEY + id]: rest, ...(withAttachments ? { [DRAFT_ATTACHMENTS_KEY + id]: atts } : {}) }));
+  const generation = draftGeneration;
+  draftWrites = draftWrites.catch(() => {}).then(() => navigator.locks.request(DRAFT_GENERATION, { mode: "shared" }, async () => {
+    if (generation !== draftGeneration || await generation !== await readDraftGeneration()) return;
+    await chrome.storage.local.set({ [DRAFT_KEY + id]: rest, ...(withAttachments ? { [DRAFT_ATTACHMENTS_KEY + id]: atts } : {}) });
+  }));
 }
 
 function saveDraft(): void {
@@ -780,6 +786,7 @@ let takingNudgeDraft = false;
 
 async function takeNudgeDraft(): Promise<void> {
   if (!starterReady() || takingNudgeDraft) return;
+  const generation = draftGeneration;
   takingNudgeDraft = true;
   let text = "";
 
@@ -788,7 +795,7 @@ async function takeNudgeDraft(): Promise<void> {
     await chrome.storage.session.remove(NUDGE_DRAFT_KEY);
   } finally { takingNudgeDraft = false; }
 
-  if (!text) return;
+  if (!text || generation !== draftGeneration) return;
   inputEl.value = inputEl.value.trim() ? `${inputEl.value.trimEnd()}\n${text}` : text;
   inputEl.dispatchEvent(new Event("input"));
   inputEl.focus();
@@ -5300,6 +5307,8 @@ function handleChatHistoryCleared(nextConversations: ConversationSummary[], next
   finishBootSession();
   conversations.clear();
   for (const c of nextConversations) upsertConversation(c);
+  draftGeneration = readDraftGeneration();
+  draftRevision++;
   conversationDrafts.clear();
   draftFingerprints.clear();
   completedConversations.clear();
@@ -5734,6 +5743,7 @@ function hostOf(url: string): string {
 }
 
 function removeDraftMaterials(items: TrayRemoval[]): () => void {
+  const generation = draftGeneration;
   const beforeAsk = pendingAsk;
   const beforeMentions = tabMentions.items();
   const beforeAttachments = attachments.getAttachments(selectedConversationId);
@@ -5748,6 +5758,7 @@ function removeDraftMaterials(items: TrayRemoval[]): () => void {
   saveDraft();
 
   return () => {
+    if (generation !== draftGeneration) return;
     if (beforeAsk) {
       applyPendingAsk(beforeAsk);
       void chrome.storage?.session?.set({ [ASK_STORE]: { ...beforeAsk, conversationId: selectedConversationId } });

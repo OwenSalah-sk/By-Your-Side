@@ -12,7 +12,7 @@ import { installBrowseHabits } from "./browse-habits.js";
 import { installMemoryBackup } from "./memory-backup.js";
 import { migrateVoiceLabs } from "./voice-labs-migration.js";
 import { installSkillPackages } from "./skill-packages.js";
-import type { NudgeCard } from "../shared/nudge.js";
+import { NUDGE_DRAFT_KEY, type NudgeCard } from "../shared/nudge.js";
 import { installPageInteractions } from "./page-interactions.js";
 import { registerToolPage } from "./tool-page.js";
 import { pageTranslation } from "./exec/page-translation.js";
@@ -33,7 +33,7 @@ import { LEAD_COLOR, displayColor, displayNameFor } from "../../../shared/cast.j
 import { ControlGate, TeamControl, aggregateRunState, acceptIncomingTeam, applyControlSnapshot, applyMemberGates, mergeActiveMembersForTakeover, onUplinkLostDuringControl, prepareMemberHandback, reconcileTeamProgress, type ActiveMemberInput, shouldRestoreUserControlBanner, snapshotControl, teamOwnerBanner, type TeamMemberActivity, toTeamMemberHandback, uplinkLostWhileHeld } from "../../../shared/control.js";
 import { isWriteTool, WRITE_TOOL_SET } from "../../../shared/effect-policy.js";
 import { dimPage, glowPage } from "./page-glow.js";
-import { CLEAR_CHAT_HISTORY, PANEL_PORT_NAME, parseDeleteMessage, parseRedeliver, type BgToPanel, type ConnState, type PanelToBg, type TransportKind } from "../relay.js";
+import { CLEAR_CHAT_HISTORY, DRAFT_GENERATION, PANEL_PORT_NAME, parseDeleteMessage, parseRedeliver, type BgToPanel, type ConnState, type PanelToBg, type TransportKind } from "../relay.js";
 import type { PanelHistoryEntry, PanelHistoryServerMessage, UserTurnContext } from "../relay.js";
 import { HISTORY_PERSIST_BUDGET_BYTES, PanelHistory, cleanStoredHistory, historyKeysToDrop, historyUpdatedAt, type StoredPanelHistory } from "./panel-history.js";
 import { Uplink, type UplinkHandlers } from "./uplink.js";
@@ -760,6 +760,7 @@ async function clearStoredChatKeys(): Promise<void> {
  const sessionKeys = Object.keys(session).filter(key =>
   key.startsWith(HISTORY_PREFIX)
   || key.startsWith("controlGate:")
+  || key === ASK_STORE || key === NUDGE_DRAFT_KEY
   || key === "selectedConversationId",
  );
 
@@ -778,7 +779,10 @@ async function clearAllChatHistory(): Promise<void> {
  const reply = await updateHostHistory();
 
  for (const c of controllers.values()) c.clearHistory();
- await clearStoredChatKeys();
+ await navigator.locks.request(DRAFT_GENERATION, async () => {
+  await chrome.storage.session.set({ [DRAFT_GENERATION]: crypto.randomUUID() });
+  await clearStoredChatKeys();
+ });
  clearConversationTitles();
  selectedConversationId = "default";
  setVisibleConversationId("default");
@@ -2570,6 +2574,7 @@ function ensureAskMenu(): void {
 }
 
 async function deliverAsk(ask: PendingAsk): Promise<void> {
+  if (changingHistory) return;
   await chrome.storage.session.set({ [ASK_STORE]: {...ask, conversationId} });
   broadcast({ kind: "ask_selection", ask } satisfies BgToPanel);
 }
@@ -2916,7 +2921,7 @@ function syncPanel(rawPort: chrome.runtime.Port, afterSeq?: number) {
         void chrome.storage.session.get(ASK_STORE).then((stored) => {
           const ask = stored[ASK_STORE] as PendingAsk | undefined;
 
-          if (ask && typeof ask.text === "string" && (!ask.conversationId || ask.conversationId === conversationId)) {
+          if (!changingHistory && ask && typeof ask.text === "string" && (!ask.conversationId || ask.conversationId === conversationId)) {
             port.postMessage({ kind: "ask_selection", ask } satisfies BgToPanel);
           }
         });
