@@ -68,6 +68,7 @@ try {
   }, 15_000, "默认开启时显示待机光标");
   check("默认开启时网页右下角显示待机光标", true, await snapshot());
 
+  await rp.screenshot(page, join(out, "idle-on.png"));
   const settingsTarget = (await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#web`, background: true })).targetId as string;
   const settings = await rp.attach(settingsTarget);
   const settings2Target = (await rp.cdp.send("Target.createTarget", { url: `chrome-extension://${rp.extensionId}/settings.html#web`, background: true })).targetId as string;
@@ -78,7 +79,7 @@ try {
     5_000,
     "设置页存在 #idle-cursor 开关",
   ).catch(() => false);
-  assert(hasToggle, "设置页应存在「在网页上显示助手鼠标」开关 (#idle-cursor)");
+  assert(hasToggle, "设置页应存在待机鼠标开关 (#idle-cursor)");
 
   const initialChecked = await rp.evaluate(settings, "document.querySelector('#idle-cursor').checked") as boolean;
   assert.equal(initialChecked, true, "开关默认应为开启状态");
@@ -101,6 +102,7 @@ try {
     const s = await snapshot();
     return s.bodies === 0 && s.hidden && s.state?.hidden === true ? s : undefined;
   }, 5_000, "关闭后已打开页面立即隐藏待机光标");
+  await rp.screenshot(page, join(out, "idle-off.png"));
   check("关闭开关后已打开页面立即隐藏待机光标并跨窗口同步", true, afterOff);
 
   await rp.cdp.send("Page.navigate", { url: `${origin}/second` }, page);
@@ -138,7 +140,10 @@ try {
 
   for (const deadline = Date.now() + 60_000; Date.now() < deadline && !(await answered()); await sleep(80)) {
     const s = await snapshot();
-    if (s.bodies > 0 && !s.hidden && s.state && !s.state.resting) visibleWhileActing = true;
+    if (!visibleWhileActing && s.bodies > 0 && !s.hidden && s.state && !s.state.resting) {
+      visibleWhileActing = true;
+      await rp.screenshot(page, join(out, "acting.png"));
+    }
   }
 
   await until(async () => (await answered()) || undefined, 5_000, "助手完成点击任务");
