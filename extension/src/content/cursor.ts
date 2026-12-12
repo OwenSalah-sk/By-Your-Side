@@ -2118,6 +2118,7 @@ import { MODE_FRAMES, resolvePreset } from "../vendor/thinking-orbs.js";
       { transform: `${inst.el.style.transform || "translate(0, 0)"} translateX(12px)`, opacity: 0 },
     ], D_MICRO, E_EXIT);
     hide(inst);
+    inst.el.style.removeProperty("opacity");
   }
 
   async function returnFromPanel(inst: Instance): Promise<void> {
