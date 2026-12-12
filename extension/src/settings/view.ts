@@ -227,6 +227,18 @@ export function renderSettings(): void {
     </div>
     <p id="memory-backup-status" class="settings-status" role="status" aria-live="polite"></p>
   </section>
+  <section class="sx" aria-labelledby="chat-history-title">
+    <div class="sx-head"><h2 id="chat-history-title">聊天记录</h2></div>
+    <div class="surface rows">
+      <div class="row">
+        <span class="row-main"><span class="row-title">清空聊天记录</span><span class="row-desc">删除这个浏览器里的全部会话和消息记录，不可恢复。记忆、已保存做法和模型连接不受影响。</span></span>
+        <span class="row-ctl inline">
+          <button id="chat-history-clear" type="button" class="btn btn-danger">清空聊天记录</button>
+        </span>
+      </div>
+    </div>
+    <p id="chat-history-status" class="settings-status settings-sr-only" role="status" aria-live="polite"></p>
+  </section>
   <section class="sx" aria-labelledby="trace-title">
     <div class="sx-head"><h2 id="trace-title">诊断记录</h2></div>
     <div class="surface rows">

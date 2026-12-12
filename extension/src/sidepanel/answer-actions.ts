@@ -10,7 +10,7 @@ import { isShortened, visibleBody, visibleMarkdown } from "./answer-shorten.js";
 import { bindMotionIcon, setMotionIcon } from "./motion-icon.js";
 import { uiEvent } from "./ui-trace.js";
 
-const CHROME = ".gc-actions,.gc-faces,.gc-evidence,.gc-chart,.answer-actions,.answer-panel,.fill-undo-result,.source-fav,.answer-sources,.citation-row,.memory-used-toggle,.memory-used-line,.memory-used-cite-row";
+const CHROME = ".gc-actions,.gc-faces,.gc-evidence,.gc-chart,.answer-actions,.answer-panel,.fill-undo-result,.source-fav,.answer-sources,.citation-row,.memory-used-toggle,.memory-used-line,.memory-used-cite-row,.msg-delete-btn,.msg-hover-actions";
 
 function resultCommandShortcut(): string {
   return /Mac/i.test(navigator.platform) ? "⇧⌘K" : "Ctrl+Shift+K";

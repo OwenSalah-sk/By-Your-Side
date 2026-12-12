@@ -7,5 +7,6 @@ export interface ConversationPersistence {
   save(summaries: ConversationSummary[]): void;
   saveReading(id: string, transcript: ReadingTranscript): void;
   readingFor?(id: string): ReadingTranscript | undefined;
+  clear?(): Promise<void> | void;
   taskQueue?: TaskQueuePersistence;
 }

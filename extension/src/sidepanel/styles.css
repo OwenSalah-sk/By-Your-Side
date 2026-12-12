@@ -575,8 +575,9 @@ html, body {
 }
 
 .msg.user {
+  position: relative;
   align-self: flex-end;
-  max-width: 90%;
+  max-width: min(90%, calc(100% - 36px));
   background: var(--well);
   color: var(--text-primary);
   border: 1px solid transparent;
@@ -624,9 +625,101 @@ html, body {
 }
 
 .msg.assistant {
+  position: relative;
   align-self: stretch;
   max-width: 100%;
   padding: 2px 0;
+}
+
+.msg.notice,
+.msg.error {
+  position: relative;
+}
+
+.msg-hover-actions {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity var(--m-quick) var(--e-swift);
+}
+
+.msg.user > .msg-hover-actions {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  padding-right: var(--s-1);
+}
+
+.msg.assistant > .msg-hover-actions,
+.msg.notice > .msg-hover-actions,
+.msg.error > .msg-hover-actions {
+  margin-top: var(--s-1);
+}
+
+.msg:hover > .msg-hover-actions,
+.msg:focus-within > .msg-hover-actions {
+  opacity: 1;
+}
+
+.msg.streaming .msg-delete-btn,
+.msg.streaming > .msg-hover-actions {
+  display: none;
+}
+
+.msg-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: opacity var(--m-quick) var(--e-swift), color var(--m-quick) var(--e-swift), background var(--m-quick) var(--e-swift), transform var(--d-tap) var(--e-enter);
+}
+
+.msg-delete-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.msg-delete-btn:hover {
+  color: var(--err);
+  background: var(--err-soft);
+}
+
+.msg-delete-btn:active {
+  transform: scale(.95);
+}
+
+.msg-delete-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.answer-actions > .msg-delete-btn {
+  opacity: 0;
+}
+
+.msg.assistant:hover > .answer-actions > .msg-delete-btn,
+.msg.assistant:focus-within > .answer-actions > .msg-delete-btn {
+  opacity: 1;
+}
+
+.answer-actions > .msg-delete-btn:hover {
+  color: var(--err);
+  background: var(--err-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-hover-actions,
+  .msg-delete-btn {
+    transition: none;
+  }
 }
 
 .msg.assistant.stream-enter {

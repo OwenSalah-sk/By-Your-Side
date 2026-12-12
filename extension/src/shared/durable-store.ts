@@ -63,3 +63,28 @@ export async function listArtifacts(conversationId: string): Promise<StoredArtif
 
   return durableTransaction(false, store => readRequest<StoredArtifact[]>(store.getAll(IDBKeyRange.bound(prefix, prefix+'\uffff'))));
 }
+
+export async function clearAllSessionData(): Promise<void> {
+  await durableTransaction(true, async store => { await readRequest(store.clear()); });
+}
+
+export async function clearConversationsDb(): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open('sideagent-conversations', 1);
+    req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('kv')) req.result.createObjectStore('kv'); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('会话列表没能打开'));
+  });
+
+  try {
+    const tx = db.transaction('kv', 'readwrite', { durability: 'strict' });
+    const committed = new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('会话列表未能清空'));
+    });
+    await readRequest(tx.objectStore('kv').clear());
+    await committed;
+  } finally {
+    db.close();
+  }
+}

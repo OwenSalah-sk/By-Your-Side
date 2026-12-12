@@ -12,6 +12,7 @@ import {
 } from "../inproc/shared.js";
 import { thinkingProfile } from "../../../shared/model-capabilities.js";
 import { clearDiagnostics, exportDiagnostics } from "../shared/trace-store.js";
+import { CLEAR_CHAT_HISTORY } from "../relay.js";
 import { BACKUP_ERROR_KEY, BACKUP_FOLDER, BACKUP_LAST_KEY, BACKUP_STORAGE_KEYS, MAX_BACKUP_BYTES, MEMORY_CHANGED, MEMORY_RESTORED, countBackup, parseBackup, readMemoryDocuments, restoreBackup, writeBrowseSetting, type MemoryBackup } from "../shared/memory-backup.js";
 import { SELECTION_BAR_KEY, READING_ALOUD_KEY, isSelectionBarOff, isReadingAloudOn } from "../shared/ask-selection.js";
 import { NUDGE_KEY, isNudgeOn } from "../shared/nudge.js";
@@ -2011,6 +2012,28 @@ if (autoConnect === ANTIGRAVITY_ID) {
     if (await chrome.permissions.contains({ permissions: ["nativeMessaging"] }).catch(() => false)) void startLogin(true);
   }
 }
+
+const chatHistoryStatus = $("chat-history-status");
+const chatHistoryClear = $<HTMLButtonElement>("chat-history-clear");
+
+chatHistoryClear.addEventListener("click", async () => {
+  const confirmed = await confirmSettingsAction({
+    title: "清空全部聊天记录？",
+    description: "所有会话和消息记录将从这个浏览器永久删除，无法恢复。记忆和模型连接不受影响。",
+    confirmLabel: "永久清空",
+  });
+  if (!confirmed) return;
+  chatHistoryClear.disabled = true;
+  try {
+    const res = await chrome.runtime.sendMessage({ type: CLEAR_CHAT_HISTORY }) as { ok?: boolean; error?: string } | undefined;
+    if (!res?.ok) throw new Error(res?.error || "请再试一次");
+    notifySettings("聊天记录已清空。", "ok", chatHistoryStatus);
+  } catch (error) {
+    notifySettings(`清空失败：${plainError(error, "请再试一次")}`, "err", chatHistoryStatus);
+  } finally {
+    chatHistoryClear.disabled = false;
+  }
+});
 
 const traceStatus = $("trace-status");
 

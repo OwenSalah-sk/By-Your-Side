@@ -28,6 +28,13 @@ export class TaskRecordStore {
       .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))));
   }
 
+  async clear(): Promise<void> {
+    await this.exclusive(async () => {
+      if (this.doc) await this.doc.write(JSON.stringify({ format: 1, tasks: [] }));
+      this.records = [];
+    });
+  }
+
   async get(id: string): Promise<TaskRecord | undefined> {
     return this.exclusive(async () => structuredClone((await this.read()).find(record => record.id === id)));
   }

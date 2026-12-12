@@ -2346,6 +2346,24 @@ return receipt;
 
       return true;
     }
+
+    if (message.type === "conversations_clear") {
+      try {
+        const conversations = await this.clearAll();
+        this.emit({ type: "conversations_cleared", requestId: message.requestId, ok: true, conversations });
+        this.emit({ type: "conversation_list", conversations });
+      } catch (error) {
+        this.emit({
+          type: "conversations_cleared",
+          requestId: message.requestId,
+          ok: false,
+          conversations: this.list(),
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+
+      return true;
+    }
     return false;
   }
 
@@ -2947,6 +2965,46 @@ return;
       }
     }
   }
+  async clearAll(): Promise<ConversationSummary[]> {
+    for (const observer of this.observers.values()) observer.dispose();
+    for (const abort of this.voiceTurnAborts.values()) abort.abort();
+    for (const { runtime } of this.entries.values()) {
+      runtime.rpc.rejectAll(new Error("会话已清空"));
+      runtime.session.abort();
+      runtime.control.abortTeam();
+      runtime.dispose();
+    }
+
+    this.observers.clear();
+    this.voiceTurnAborts.clear();
+    this.entries.clear();
+    this.pending.clear();
+    this.requests.clear();
+    this.progress.clear();
+    this.pendingStarts.clear();
+    this.merging.clear();
+    this.checkpointResumes.clear();
+    this.taskPages.clear();
+    this.taskNames.clear();
+    this.voiceConfirmations.clear();
+    this.controlConfirmations.clear();
+    this.controlVersions.clear();
+    this.pendingHandoffs.clear();
+    this.makeupRuns.clear();
+    this.messagePumps.clear();
+    this.lastTaskViews.clear();
+    this.taskViewQueued.clear();
+    this.taskMutations.clear();
+    this.taskQueue.clear();
+    await this.taskRecords.clear().catch(() => {});
+    await this.store?.clear?.();
+    await this.create(DEFAULT_CONVERSATION_ID, "新会话");
+    const list = this.list();
+    this.store?.save(list);
+
+    return list;
+  }
+
   dispose(): void { this.lifecycle="disposed";this.taskViewQueued.clear();this.controls.disconnect();
     for (const observer of this.observers.values()) observer.dispose();
 

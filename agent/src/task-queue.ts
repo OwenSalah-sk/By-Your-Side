@@ -113,6 +113,10 @@ export class TaskQueue {
   list(origin?: string) {
     return [...this.jobs.values()].filter(j => !origin || j.request.originConversationId === origin);
   }
+  clear(): void {
+    this.jobs.clear();
+    this.options.persist?.save([]);
+  }
   private save(job: QueuedTask, claim = false) {
     if (this.options.persist) {
       this.options.persist.save([...this.jobs.values()].map(j => j.request.conversationId === job.request.conversationId ? job : j));

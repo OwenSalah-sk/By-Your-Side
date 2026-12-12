@@ -227,6 +227,33 @@ if(taskPlan(old.item)!.updatedAt>=plan.updatedAt)return old;this.entries.splice(
     return this.nextSeq + SEQ_RESERVE;
   }
 
+  deleteEntries(seqs: Iterable<number>): number[] {
+    const drop = new Set<number>();
+
+    for (const seq of seqs) {
+      if (Number.isSafeInteger(seq) && seq > 0) drop.add(seq);
+    }
+
+    if (!drop.size) return [];
+    const removed: number[] = [];
+    let write = 0;
+
+    for (let read = 0; read < this.entries.length; read += 1) {
+      const entry = this.entries[read]!;
+
+      if (drop.has(entry.seq)) {
+        removed.push(entry.seq);
+      } else {
+        this.entries[write] = entry;
+        write += 1;
+      }
+    }
+
+    this.entries.length = write;
+
+    return removed;
+  }
+
   clear(): void {
     this.entries.length = 0;
   }

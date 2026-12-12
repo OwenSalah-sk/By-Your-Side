@@ -53,6 +53,10 @@ export function setVisibleConversationId(conversationId: string): void {
   visibleConversationId = conversationId || DEFAULT_CONVERSATION_ID;
 }
 
+export function clearConversationTitles(): void {
+  titleByConversation.clear();
+}
+
 export function shouldActivateForKey(key: string): boolean {
   const identity = parseExecutionKey(keyOf(key));
 

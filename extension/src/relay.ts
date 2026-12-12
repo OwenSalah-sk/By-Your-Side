@@ -4,6 +4,21 @@ import type { NudgeCard } from "./shared/nudge.js";
 
 export const PANEL_PORT_NAME = "sideagent-panel";
 
+export const CLEAR_CHAT_HISTORY = "clear_chat_history";
+
+export function parseDeleteMessage(msg: unknown): { seqs: number[] } | null {
+  if (!msg || typeof msg !== "object" || !("seqs" in msg) || !Array.isArray(msg.seqs)) return null;
+  const unique = new Set<number>();
+
+  for (const seq of msg.seqs) {
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0) return null;
+    unique.add(seq);
+    if (unique.size > 10_000) return null;
+  }
+
+  return unique.size ? { seqs: [...unique] } : null;
+}
+
 export type DeliveryReason = "gone" | "resent";
 
 export type DeliveryReceipt = { seq: number; ok: boolean; text?: string; original?: ClientMessage; reason?: DeliveryReason };
@@ -64,6 +79,7 @@ export type PanelToBg =
   | { kind: "control"; action: "takeover" | "handback"; conversationId?: string; tabId?: number }
   | { kind: "sync"; afterSeq?: number; conversationId?: string }
   | { kind: "redeliver"; seq: number; text: string; conversationId?: string }
+  | { kind: "delete_message"; seqs: number[]; conversationId?: string }
   | { kind: "retry" }
   | { kind: "focus" }
   | { kind: "panel_window"; windowId: number }
@@ -97,6 +113,8 @@ type BgToPanelPayload =
   | { kind: "pong" }
   | { kind: "conn"; state: ConnState; transport?: TransportKind; detail?: string }
   | { kind: "history"; entries: PanelHistoryEntry[]; replay?: boolean }
+  | { kind: "message_deleted"; seqs: number[] }
+  | { kind: "chat_history_cleared"; conversations: import("../../shared/protocol.js").ConversationSummary[]; selectedConversationId: string }
   | { kind: "ask_selection"; ask: PendingAsk }
   | { kind: "delivery"; seq: number; ok: boolean; text?: string; original?: ClientMessage; reason?: DeliveryReason }
   | { kind: "turn_context"; seq: number; context: UserTurnContext }
